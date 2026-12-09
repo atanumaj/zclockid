@@ -3,11 +3,15 @@ ZclockID Enterprise Management Appliance - Modular FastAPI Core Application
 Consolidates all Active Directory, RADIUS, DNS, NTP, and System Lifecycle modules.
 """
 
+import hashlib
+import logging
 import os
 import sys
 import time
 import threading
 from pathlib import Path
+
+logger = logging.getLogger("zclockid.main")
 
 # Bootstrap search paths so both 'api.*' and local imports resolve cleanly
 _BASE_DIR = Path(__file__).resolve().parent
@@ -35,6 +39,7 @@ from api.services.radius_service import sync_freeradius_policies
 from api.services.security_service import get_client_ip, is_ip_allowed, get_security_settings
 from api.services.log_retention_service import prune_logs_by_policy
 from api.core.licensing import (
+    audit_gate_error,
     audit_readonly_blocked,
     build_readonly_error_payload,
     get_license_status,
@@ -117,37 +122,56 @@ async def add_no_cache_headers(request: Request, call_next):
         response.headers["Expires"] = "0"
     return response
 
+def _authenticate_request_for_gate(request: Request) -> tuple[bool, str]:
+    """Validates Bearer session token or X-API-Key against SQLite before license gating."""
+    import api.core.config as _cfg
+    target_db = getattr(_cfg, "DB_PATH", DB_PATH)
+    now = time.time()
+    auth_hdr = request.headers.get("authorization", "")
+    if auth_hdr.startswith("Bearer "):
+        tok = auth_hdr[7:].strip()
+        if tok:
+            with get_db(target_db) as conn:
+                row = conn.execute(
+                    "SELECT username, expires_at FROM sessions WHERE token = ?",
+                    (tok,),
+                ).fetchone()
+                if row and (row["expires_at"] is None or row["expires_at"] >= now):
+                    return True, row["username"]
+
+    api_key = (request.headers.get("x-api-key") or "").strip()
+    if api_key:
+        hashed = hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+        with get_db(target_db) as conn:
+            row = conn.execute(
+                "SELECT id, name, expires_at, is_active FROM api_keys WHERE key_hash = ?",
+                (hashed,),
+            ).fetchone()
+            if row and row["is_active"] and (not row["expires_at"] or row["expires_at"] >= now):
+                return True, f"apikey:{row['name']}"
+
+    return False, "anonymous"
+
+
 # License Read-Only Mode Enforcement Middleware for Add-On Write Endpoints
 @app.middleware("http")
 async def enforce_license_readonly(request: Request, call_next):
     path = request.url.path
     if is_addon_write_request(path, request.method):
-        # Preserve 401 Unauthorized on protected endpoints when no credentials are supplied
-        has_creds = bool(request.headers.get("authorization") or request.headers.get("x-api-key"))
-        if auth.is_public_path(path) or has_creds:
-            try:
+        try:
+            is_public = auth.is_public_path(path)
+            is_authed, actor = _authenticate_request_for_gate(request)
+            if is_public or is_authed:
                 lic_status = get_license_status()
                 if lic_status.get("readonly"):
-                    actor = "anonymous"
-                    auth_hdr = request.headers.get("authorization", "")
-                    if auth_hdr.startswith("Bearer "):
-                        tok = auth_hdr[7:].strip()
-                        try:
-                            with get_db(DB_PATH) as conn:
-                                row = conn.execute(
-                                    "SELECT username FROM sessions WHERE token = ?", (tok,)
-                                ).fetchone()
-                                if row:
-                                    actor = row["username"]
-                        except Exception:
-                            pass
                     audit_readonly_blocked(path, actor)
                     return JSONResponse(
                         status_code=402,
                         content=build_readonly_error_payload(lic_status),
                     )
-            except Exception:
-                pass
+        except Exception as exc:
+            logger.warning("License gate check failed for %s: %s", path, exc)
+            audit_gate_error(path, str(exc))
     return await call_next(request)
 
 # Register Subsystem Routers

@@ -27,6 +27,8 @@ EXEMPT_PREFIXES = (
     "/api/v1/license",
     "/api/v1/backups",
     "/api/v1/system/updates",
+    "/api/v1/sysvol/file",
+    "/api/v1/sysvol/manifest",
 )
 
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -134,6 +136,31 @@ def audit_readonly_blocked(path: str, actor: str) -> None:
             target=path,
             status="BLOCKED",
             details={"reason": "Add-on write blocked in license read-only mode"},
+        )
+    except Exception:
+        pass
+
+
+_gate_err_last_ts = 0.0
+
+
+def audit_gate_error(path: str, error_msg: str) -> None:
+    """Audits LICENSE_GATE_ERROR, rate-limited to once per minute."""
+    global _gate_err_last_ts
+    now = time.time()
+    with _audit_lock:
+        if (now - _gate_err_last_ts) < _AUDIT_RATE_LIMIT_SECONDS:
+            return
+        _gate_err_last_ts = now
+    try:
+        from api.services.audit_service import log_audit
+
+        log_audit(
+            event_type="LICENSE_GATE_ERROR",
+            actor="system",
+            target=path,
+            status="FAILURE",
+            details={"error": error_msg},
         )
     except Exception:
         pass

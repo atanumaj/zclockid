@@ -5,6 +5,8 @@ import grp
 import json
 import os
 import struct
+import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -12,8 +14,9 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
-from api.core.config import SAMBA_LDB_PATH
+from api.core.config import DB_PATH, SAMBA_LDB_PATH
 from api.core.licensing.constants import FALLBACK_LICENSE_PATHS, PRIMARY_LICENSE_PATH
+from api.db.connection import get_db
 from api.services.system_service import run_cmd
 
 EMBEDDED_PUBLIC_KEY_PEM = b"""-----BEGIN PUBLIC KEY-----
@@ -50,7 +53,72 @@ def _decode_sid_bytes(raw_bytes: bytes) -> Optional[str]:
     return f"S-{revision}-{authority}-" + "-".join(str(s) for s in subs)
 
 
-def get_local_domain_sid() -> Optional[str]:
+_DOMAIN_SID_TTL_SECONDS = 86400.0
+_domain_sid_lock = threading.Lock()
+_domain_sid_cache: Optional[str] = None
+_domain_sid_cached_at: float = 0.0
+
+
+def _read_cached_domain_sid_from_db() -> Optional[str]:
+    try:
+        with get_db(DB_PATH) as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS license_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    count INTEGER,
+                    counted_at REAL,
+                    last_error TEXT,
+                    first_over_limit_at REAL,
+                    under_limit_since REAL,
+                    domain_sid TEXT
+                )
+                """
+            )
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(license_state)").fetchall()}
+            if "domain_sid" not in cols:
+                conn.execute("ALTER TABLE license_state ADD COLUMN domain_sid TEXT")
+            row = conn.execute("SELECT domain_sid FROM license_state WHERE id = 1").fetchone()
+            if row and row["domain_sid"]:
+                return str(row["domain_sid"]).strip()
+    except Exception:
+        pass
+    return None
+
+
+def _persist_domain_sid_to_db(sid: str) -> None:
+    try:
+        with get_db(DB_PATH) as conn:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS license_state (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    count INTEGER,
+                    counted_at REAL,
+                    last_error TEXT,
+                    first_over_limit_at REAL,
+                    under_limit_since REAL,
+                    domain_sid TEXT
+                )
+                """
+            )
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(license_state)").fetchall()}
+            if "domain_sid" not in cols:
+                conn.execute("ALTER TABLE license_state ADD COLUMN domain_sid TEXT")
+            conn.execute(
+                """
+                INSERT INTO license_state (id, domain_sid)
+                VALUES (1, ?)
+                ON CONFLICT(id) DO UPDATE SET domain_sid = excluded.domain_sid
+                """,
+                (sid,),
+            )
+            conn.commit()
+    except Exception:
+        pass
+
+
+def _query_local_domain_sid_ldb() -> Optional[str]:
     """Queries the local AD domain objectSid from Samba LDB."""
     try:
         code, stdout, _ = run_cmd(
@@ -72,6 +140,35 @@ def get_local_domain_sid() -> Optional[str]:
                     return val
     except Exception:
         pass
+    return None
+
+
+def get_local_domain_sid(force_refresh: bool = False) -> Optional[str]:
+    """
+    Returns the local AD domain SID, cached in memory for 24h and persisted in license_state.
+    Falls back to the last known SID in license_state if ldbsearch fails.
+    """
+    global _domain_sid_cache, _domain_sid_cached_at
+    now = time.time()
+    with _domain_sid_lock:
+        if not force_refresh and _domain_sid_cache and (now - _domain_sid_cached_at) < _DOMAIN_SID_TTL_SECONDS:
+            return _domain_sid_cache
+
+    live_sid = _query_local_domain_sid_ldb()
+    if live_sid:
+        with _domain_sid_lock:
+            _domain_sid_cache = live_sid
+            _domain_sid_cached_at = now
+        _persist_domain_sid_to_db(live_sid)
+        return live_sid
+
+    db_sid = _read_cached_domain_sid_from_db()
+    if db_sid:
+        with _domain_sid_lock:
+            _domain_sid_cache = db_sid
+            _domain_sid_cached_at = now
+        return db_sid
+
     return None
 
 
@@ -118,16 +215,19 @@ def verify_license_text(license_text: str) -> Tuple[bool, Optional[Dict[str, Any
     return True, payload, None
 
 
-def check_domain_binding(payload: Dict[str, Any]) -> Tuple[bool, Optional[str]]:
+def check_domain_binding(payload: Dict[str, Any], force_refresh: bool = False) -> Tuple[bool, Optional[str]]:
     """
     Validates optional domain_sid binding against the local AD domain SID.
+    Fails closed (INVALID_BINDING) if domain_sid is present and no local SID can be determined.
     Licenses without domain_sid remain valid for backward compatibility.
     """
     lic_sid = payload.get("domain_sid")
     if not lic_sid:
         return True, None
-    local_sid = get_local_domain_sid()
-    if local_sid is not None and str(lic_sid).strip() != str(local_sid).strip():
+    local_sid = get_local_domain_sid(force_refresh=force_refresh)
+    if not local_sid:
+        return False, "Unable to determine local domain SID to verify domain-bound license."
+    if str(lic_sid).strip() != str(local_sid).strip():
         return False, f"License is bound to domain SID '{lic_sid}', which does not match this appliance ('{local_sid}')."
     return True, None
 
@@ -141,7 +241,7 @@ def install_license_file(license_content: str) -> Tuple[bool, Dict[str, Any], Op
     if not is_valid or not payload:
         return False, {}, err or "License verification failed."
 
-    bound_ok, bound_err = check_domain_binding(payload)
+    bound_ok, bound_err = check_domain_binding(payload, force_refresh=True)
     if not bound_ok:
         return False, {}, bound_err or "License domain binding mismatch."
 

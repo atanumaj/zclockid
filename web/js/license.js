@@ -178,7 +178,7 @@ function openLicenseRequestEmail() {
     const to = status.sales_contact || '';
     const subject = `ZclockID License Request – ${info.realm || 'UNCONFIGURED'} – ${info.current_users ?? 0} users`;
     const body = _buildLicenseRequestBody(status);
-    const href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const href = `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
     const link = document.createElement('a');
     link.href = href;
     link.style.display = 'none';

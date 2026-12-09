@@ -30,6 +30,7 @@ from api.core.licensing.counter import (
 from api.core.licensing.gate import (
     ADDON_WRITE_PREFIXES,
     EXEMPT_PREFIXES,
+    audit_gate_error,
     audit_readonly_blocked,
     build_readonly_error_payload,
     grace_days_remaining,
@@ -307,6 +308,7 @@ __all__ = [
     "GRACE_DAYS",
     "PRIMARY_LICENSE_PATH",
     "SALES_CONTACT_EMAIL",
+    "audit_gate_error",
     "audit_readonly_blocked",
     "build_readonly_error_payload",
     "check_domain_binding",

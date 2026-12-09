@@ -222,7 +222,7 @@ def test_6_expired_license_reverts_to_free_tier(lic_env):
 
 def test_7_domain_sid_binding(lic_env, monkeypatch):
     _set_cached_count(lic_env["db"], 100)
-    monkeypatch.setattr(lic_verify, "get_local_domain_sid", lambda: "S-1-5-21-111111111-222222222-333333333")
+    monkeypatch.setattr(lic_verify, "get_local_domain_sid", lambda force_refresh=False: "S-1-5-21-111111111-222222222-333333333")
 
     lic_other = _make_signed_license(
         lic_env["priv"],
@@ -327,3 +327,133 @@ def test_11_sales_email_override_from_conf_and_invalid_fallback(lic_env):
 
     lic_env["conf_file"].write_text("sales_contact_email=not-an-email\n", encoding="utf-8")
     assert lic_const.get_sales_contact_email() == lic_const.SALES_CONTACT_EMAIL
+
+
+def test_f1_sysvol_peer_replication_exempt_in_readonly(lic_env):
+    expired_grace = time.time() - (31 * 86400)
+    _set_cached_count(lic_env["db"], 250, first_over=expired_grace)
+    headers = {**lic_env["admin_headers"], "X-Zclock-Sync-Secret": "dummy-secret"}
+    res_file = lic_env["client"].post("/api/v1/sysvol/file", json={}, headers=headers)
+    assert res_file.status_code != 402
+    res_manifest = lic_env["client"].get("/api/v1/sysvol/manifest", headers=headers)
+    assert res_manifest.status_code != 402
+
+
+def test_f2_domain_sid_fallback_to_cached_and_fail_closed(lic_env, monkeypatch):
+    monkeypatch.setattr(lic_verify, "_domain_sid_cache", None)
+    monkeypatch.setattr(lic_verify, "_domain_sid_cached_at", 0.0)
+    monkeypatch.setattr(lic_verify, "DB_PATH", lic_env["db"])
+    monkeypatch.setattr(lic_verify, "_query_local_domain_sid_ldb", lambda: None)
+
+    lic_bound = _make_signed_license(
+        lic_env["priv"],
+        {
+            "license_id": "LIC-BOUND",
+            "organization": "Test Org",
+            "max_users": 1000,
+            "expiry_date": "PERPETUAL",
+            "is_perpetual": True,
+            "domain_sid": "S-1-5-21-111-222-333",
+        },
+    )
+    lic_env["lic_file"].parent.mkdir(parents=True, exist_ok=True)
+    lic_env["lic_file"].write_text(lic_bound, encoding="utf-8")
+    _set_cached_count(lic_env["db"], 100)
+
+    # No cached SID ever recorded -> fail closed (INVALID_BINDING)
+    st_none = lic_pkg.get_license_status()
+    assert st_none["status"] == "INVALID_BINDING"
+
+    # Persist cached SID in license_state -> matches & becomes ACTIVE
+    with get_db(lic_env["db"]) as conn:
+        conn.execute("UPDATE license_state SET domain_sid = ? WHERE id = 1", ("S-1-5-21-111-222-333",))
+        conn.commit()
+    monkeypatch.setattr(lic_verify, "_domain_sid_cache", None)
+    st_cached = lic_pkg.get_license_status()
+    assert st_cached["status"] == "ACTIVE"
+
+
+def test_f3_under_limit_requires_30_consecutive_days_to_clear_grace(lic_env):
+    t0 = 1_700_000_000.0
+    _set_cached_count(lic_env["db"], 250)
+    first_over = lic_counter.reconcile_over_limit_state(250, 200, db_path=lic_env["db"], now=t0)
+    assert first_over == t0
+
+    # Drops under limit -> first_over_limit_at NOT cleared immediately
+    t1 = t0 + 86400
+    res1 = lic_counter.reconcile_over_limit_state(150, 200, db_path=lic_env["db"], now=t1)
+    assert res1 == t0
+    assert lic_counter.get_license_state(lic_env["db"])["under_limit_since"] == t1
+
+    # Day 29 under limit -> still not cleared
+    t29 = t1 + (29 * 86400)
+    res29 = lic_counter.reconcile_over_limit_state(150, 200, db_path=lic_env["db"], now=t29)
+    assert res29 == t0
+
+    # Day 30 consecutive under limit -> cleared
+    t30 = t1 + (30 * 86400)
+    res30 = lic_counter.reconcile_over_limit_state(150, 200, db_path=lic_env["db"], now=t30)
+    assert res30 is None
+    st = lic_counter.get_license_state(lic_env["db"])
+    assert st["first_over_limit_at"] is None
+    assert st["under_limit_since"] is None
+
+
+def test_f4_invalid_bearer_returns_401_not_402_in_readonly(lic_env):
+    expired_grace = time.time() - (31 * 86400)
+    _set_cached_count(lic_env["db"], 250, first_over=expired_grace)
+
+    res_bad = lic_env["client"].post(
+        "/api/v1/radius/settings",
+        json={},
+        headers={"Authorization": "Bearer totally-invalid-token"},
+    )
+    assert res_bad.status_code == 401
+
+    res_pub = lic_env["client"].post("/api/v1/public/register", json={})
+    assert res_pub.status_code == 402
+
+
+def test_f5_gate_error_logs_warning_and_audits(lic_env, monkeypatch, caplog):
+    import api.main as main_mod
+    audited = []
+    monkeypatch.setattr(main_mod, "get_license_status", lambda: (_ for _ in ()).throw(RuntimeError("db locked")))
+    monkeypatch.setattr(main_mod, "audit_gate_error", lambda path, msg: audited.append((path, msg)))
+
+    res = lic_env["client"].post("/api/v1/radius/test-probe", json={}, headers=lic_env["admin_headers"])
+    assert res.status_code == 404
+    assert len(audited) == 1
+    assert "db locked" in audited[0][1]
+    assert any("License gate check failed" in r.message for r in caplog.records)
+
+
+def test_f6_domain_sid_cached_in_memory_and_refreshed_on_upload(lic_env, monkeypatch):
+    calls = []
+    monkeypatch.setattr(lic_verify, "_domain_sid_cache", None)
+    monkeypatch.setattr(lic_verify, "_domain_sid_cached_at", 0.0)
+    monkeypatch.setattr(lic_verify, "DB_PATH", lic_env["db"])
+
+    def _fake_ldb_sid():
+        calls.append(1)
+        return "S-1-5-21-555-666-777"
+
+    monkeypatch.setattr(lic_verify, "_query_local_domain_sid_ldb", _fake_ldb_sid)
+
+    assert lic_verify.get_local_domain_sid() == "S-1-5-21-555-666-777"
+    assert lic_verify.get_local_domain_sid() == "S-1-5-21-555-666-777"
+    assert len(calls) == 1  # cached in memory
+
+    lic_bound = _make_signed_license(
+        lic_env["priv"],
+        {
+            "license_id": "LIC-REFRESH",
+            "organization": "Test Org",
+            "max_users": 500,
+            "expiry_date": "PERPETUAL",
+            "is_perpetual": True,
+            "domain_sid": "S-1-5-21-555-666-777",
+        },
+    )
+    ok, _, err = lic_pkg.install_license_file(lic_bound)
+    assert ok, err
+    assert len(calls) == 2  # refreshed on license upload

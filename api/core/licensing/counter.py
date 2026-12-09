@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from api.core.config import DB_PATH, SAMBA_LDB_PATH
-from api.core.licensing.constants import COUNT_REFRESH_SECONDS, FREE_TIER_MAX_USERS
+from api.core.licensing.constants import COUNT_REFRESH_SECONDS, FREE_TIER_MAX_USERS, GRACE_DAYS
 from api.core.licensing.verify import (
     check_domain_binding,
     get_license_file_path,
@@ -26,7 +26,7 @@ _worker_lock = threading.Lock()
 
 
 def ensure_license_state_table(db_path=None) -> None:
-    """Creates license_state table if it does not exist."""
+    """Creates license_state table if it does not exist and ensures v1.6.1 columns."""
     target_db = db_path or DB_PATH
     with get_db(target_db) as conn:
         conn.execute(
@@ -36,10 +36,23 @@ def ensure_license_state_table(db_path=None) -> None:
                 count INTEGER,
                 counted_at REAL,
                 last_error TEXT,
-                first_over_limit_at REAL
+                first_over_limit_at REAL,
+                under_limit_since REAL,
+                domain_sid TEXT
             )
             """
         )
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(license_state)").fetchall()}
+        if "under_limit_since" not in cols:
+            try:
+                conn.execute("ALTER TABLE license_state ADD COLUMN under_limit_since REAL")
+            except Exception:
+                pass
+        if "domain_sid" not in cols:
+            try:
+                conn.execute("ALTER TABLE license_state ADD COLUMN domain_sid TEXT")
+            except Exception:
+                pass
         conn.commit()
 
 
@@ -124,7 +137,7 @@ def get_license_state(db_path=None) -> Dict[str, Any]:
         ensure_license_state_table(target_db)
         with get_db(target_db) as conn:
             row = conn.execute(
-                "SELECT count, counted_at, last_error, first_over_limit_at FROM license_state WHERE id = 1"
+                "SELECT count, counted_at, last_error, first_over_limit_at, under_limit_since, domain_sid FROM license_state WHERE id = 1"
             ).fetchone()
             if row:
                 return {
@@ -132,6 +145,8 @@ def get_license_state(db_path=None) -> Dict[str, Any]:
                     "counted_at": row["counted_at"],
                     "last_error": row["last_error"],
                     "first_over_limit_at": row["first_over_limit_at"],
+                    "under_limit_since": row["under_limit_since"],
+                    "domain_sid": row["domain_sid"],
                 }
     except Exception as e:
         logger.warning("Failed to read license_state: %s", e)
@@ -140,6 +155,8 @@ def get_license_state(db_path=None) -> Dict[str, Any]:
         "counted_at": None,
         "last_error": None,
         "first_over_limit_at": None,
+        "under_limit_since": None,
+        "domain_sid": None,
     }
 
 
@@ -149,49 +166,77 @@ def get_cached_user_count(db_path=None) -> Optional[int]:
     return state.get("count")
 
 
-def reconcile_over_limit_state(count: Optional[int], effective_limit: int, db_path=None) -> Optional[float]:
-    """Updates first_over_limit_at when count crosses effective_limit and emits audit events."""
+def reconcile_over_limit_state(
+    count: Optional[int],
+    effective_limit: int,
+    db_path=None,
+    now: Optional[float] = None,
+) -> Optional[float]:
+    """
+    Updates first_over_limit_at when count crosses effective_limit.
+    When count returns under limit, tracks under_limit_since and clears first_over_limit_at
+    only after staying under the limit for GRACE_DAYS (30) consecutive days.
+    """
     if count is None:
         return None
     target_db = db_path or DB_PATH
     ensure_license_state_table(target_db)
-    now = time.time()
+    cur_ts = time.time() if now is None else now
     state = get_license_state(target_db)
     prev_first = state.get("first_over_limit_at")
+    prev_under = state.get("under_limit_since")
     is_over = effective_limit > 0 and count > effective_limit
 
-    if is_over and prev_first is None:
-        with get_db(target_db) as conn:
-            conn.execute(
-                """
-                INSERT INTO license_state (id, count, counted_at, last_error, first_over_limit_at)
-                VALUES (1, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET first_over_limit_at = excluded.first_over_limit_at
-                """,
-                (count, state.get("counted_at") or now, state.get("last_error"), now),
+    if is_over:
+        if prev_first is None:
+            with get_db(target_db) as conn:
+                conn.execute(
+                    """
+                    INSERT INTO license_state (id, count, counted_at, last_error, first_over_limit_at, under_limit_since)
+                    VALUES (1, ?, ?, ?, ?, NULL)
+                    ON CONFLICT(id) DO UPDATE SET
+                        first_over_limit_at = excluded.first_over_limit_at,
+                        under_limit_since = NULL
+                    """,
+                    (count, state.get("counted_at") or cur_ts, state.get("last_error"), cur_ts),
+                )
+                conn.commit()
+            _safe_audit(
+                "LICENSE_OVER_LIMIT",
+                "license",
+                "WARNING",
+                {"current_users": count, "effective_limit": effective_limit},
             )
-            conn.commit()
-        _safe_audit(
-            "LICENSE_OVER_LIMIT",
-            "license",
-            "WARNING",
-            {"current_users": count, "effective_limit": effective_limit},
-        )
-        return now
+            return cur_ts
+        if prev_under is not None:
+            with get_db(target_db) as conn:
+                conn.execute("UPDATE license_state SET under_limit_since = NULL WHERE id = 1")
+                conn.commit()
+        return prev_first
 
-    if not is_over and prev_first is not None:
-        with get_db(target_db) as conn:
-            conn.execute("UPDATE license_state SET first_over_limit_at = NULL WHERE id = 1")
-            conn.commit()
-        _safe_audit(
-            "LICENSE_BACK_UNDER_LIMIT",
-            "license",
-            "SUCCESS",
-            {"current_users": count, "effective_limit": effective_limit},
-        )
-        return None
+    # Count is within limit (or unlimited)
+    if prev_first is not None:
+        if prev_under is None:
+            with get_db(target_db) as conn:
+                conn.execute("UPDATE license_state SET under_limit_since = ? WHERE id = 1", (cur_ts,))
+                conn.commit()
+            return prev_first
+        if (cur_ts - prev_under) >= (GRACE_DAYS * 86400):
+            with get_db(target_db) as conn:
+                conn.execute(
+                    "UPDATE license_state SET first_over_limit_at = NULL, under_limit_since = NULL WHERE id = 1"
+                )
+                conn.commit()
+            _safe_audit(
+                "LICENSE_BACK_UNDER_LIMIT",
+                "license",
+                "SUCCESS",
+                {"current_users": count, "effective_limit": effective_limit},
+            )
+            return None
+        return prev_first
 
-    return prev_first
+    return None
 
 
 def refresh_user_count(trigger: str = "background", db_path=None) -> Dict[str, Any]:
