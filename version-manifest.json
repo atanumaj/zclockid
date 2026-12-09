@@ -1,12 +1,12 @@
 {
-  "version": "1.6.0",
-  "name": "ZclockID Enterprise v1.6.0",
+  "version": "1.6.1",
+  "name": "ZclockID Enterprise v1.6.1",
   "channel": "stable",
-  "release_type": "minor",
-  "published_at": "2026-12-09T07:30:00Z",
-  "summary": "Release v1.6.0: Restructured licensing subsystem (api/core/licensing), 30-day grace + read-only add-on mode, domain SID binding, background user counter, and Request License workflow.",
-  "notes": "### What's Changed in v1.6.0:\n* **Modular Licensing Package (`api/core/licensing/`):** Embedded-key-only Ed25519 verification, optional `domain_sid`/`realm` binding, single-source background AD enabled-user counter persisted in SQLite `license_state`, and fail-closed `503` if uncounted.\n* **Read-Only Add-On Mode & 30-Day Grace:** Exceeding the licensed user limit triggers a 30-day grace period before add-on write endpoints return HTTP `402 LICENSE_READONLY` (while keeping core AD/DNS/Kerberos, GETs, and end-user SSPR/auth/license/backup/update endpoints working).\n* **Request License & Console UI:** Added `Request License` modal (mailto + clipboard copy), global HTTP 402 toast, persistent top grace/read-only banner, and read-only lock indicators on add-on tabs.",
-  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.6.0_all.deb",
-  "package_name": "zclockid_1.6.0_all.deb",
+  "release_type": "patch",
+  "published_at": "2026-12-09T12:00:00Z",
+  "summary": "Release v1.6.1: Sysvol peer replication exemption, fail-closed domain SID binding with 24h/DB cache, 30-day consecutive under-limit grace reset, and middleware auth/error hardening.",
+  "notes": "### What's Changed in v1.6.1:\n* **Sysvol Peer Replication Exempt (F1):** Added `/api/v1/sysvol/file` and `/api/v1/sysvol/manifest` to `EXEMPT_PREFIXES` so peer DC replication is never blocked in read-only mode.\n* **Domain SID Caching & Fail-Closed Binding (F2, F6):** Cached `get_local_domain_sid()` in memory (24h TTL, refreshed on license upload) and `license_state.domain_sid`; `check_domain_binding()` falls back to DB cache and fails closed (`INVALID_BINDING`) if no SID was ever recorded.\n* **30-Day Consecutive Under-Limit Grace Reset (F3):** `reconcile_over_limit_state()` tracks `under_limit_since` and clears `first_over_limit_at` only after staying under the limit for 30 consecutive days.\n* **Middleware Auth & Visibility Hardening (F4, F5):** `enforce_license_readonly` validates Bearer sessions and API keys before returning `402` (invalid credentials fall through to `401`) and logs/audits `LICENSE_GATE_ERROR` on exceptions.\n* **Request License Mailto Fix (F7):** Uses unencoded server-validated `sales_contact` in `mailto:` while keeping `encodeURIComponent` for subject and body.",
+  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.6.1_all.deb",
+  "package_name": "zclockid_1.6.1_all.deb",
   "min_version_required": "1.0.0"
 }
