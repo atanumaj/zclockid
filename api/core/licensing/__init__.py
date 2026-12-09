@@ -42,6 +42,11 @@ from api.core.licensing.gate import (
     is_addon_readonly_from_values,
     is_addon_write_request,
 )
+from api.core.licensing.replication import (
+    push_license_to_partners,
+    reconcile_license_with_partners,
+    verify_partner_tls,
+)
 from api.core.licensing.verify import (
     EMBEDDED_PUBLIC_KEY_PEM,
     check_domain_binding,
@@ -330,10 +335,13 @@ __all__ = [
     "is_addon_readonly",
     "is_addon_write_request",
     "load_public_key",
+    "push_license_to_partners",
+    "reconcile_license_with_partners",
     "refresh_user_count",
     "remove_installed_license",
     "set_license_source",
     "start_license_counter_worker",
     "trigger_background_refresh",
     "verify_license_text",
+    "verify_partner_tls",
 ]

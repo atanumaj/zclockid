@@ -594,3 +594,50 @@ func TestMergeTombstones_ThreeNodeRelayRejectKeepsFile(t *testing.T) {
 		t.Fatalf("Expected 0 conflicts, got %d", conflicts)
 	}
 }
+
+func TestGetLocalManifestCachesUnchangedFiles(t *testing.T) {
+	tmpDir := t.TempDir()
+	gpoDir := filepath.Join(tmpDir, "corp.example.com", "Policies")
+	if err := os.MkdirAll(gpoDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	fPath := filepath.Join(gpoDir, "GPT.INI")
+	if err := os.WriteFile(fPath, []byte("[General]\r\nVersion=1\r\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	d := &SysvolDaemon{
+		sysvolPath:    tmpDir,
+		statePath:     filepath.Join(tmpDir, "state.json"),
+		manifestCache: make(map[string]FileInfo),
+	}
+
+	m1 := d.GetLocalManifest()
+	if len(m1) != 1 {
+		t.Fatalf("expected 1 file in manifest, got %d", len(m1))
+	}
+	m2 := d.GetLocalManifest()
+	if !manifestsEqual(m1, m2) {
+		t.Fatalf("expected identical manifest on unchanged files")
+	}
+}
+
+func BenchmarkGetLocalManifestCached(b *testing.B) {
+	tmpDir := b.TempDir()
+	gpoDir := filepath.Join(tmpDir, "corp.example.com", "Policies")
+	_ = os.MkdirAll(gpoDir, 0755)
+	payload := make([]byte, 64*1024)
+	for i := 0; i < 50; i++ {
+		_ = os.WriteFile(filepath.Join(gpoDir, fmt.Sprintf("policy_%02d.bin", i)), payload, 0644)
+	}
+	d := &SysvolDaemon{
+		sysvolPath:    tmpDir,
+		statePath:     filepath.Join(tmpDir, "state.json"),
+		manifestCache: make(map[string]FileInfo),
+	}
+	_ = d.GetLocalManifest() // warm cache
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = d.GetLocalManifest()
+	}
+}

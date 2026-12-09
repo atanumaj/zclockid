@@ -50,6 +50,10 @@ jobs:
           "${TAILWIND_BIN}" -c tailwind.config.js -i web/css/tailwind-input.css -o web/css/tailwind.css --minify
           git diff --exit-code web/css/tailwind.css
 
+      - name: Run Pyflakes Undefined Name Check
+        run: |
+          python -c "import subprocess, sys; out = subprocess.run([sys.executable, '-m', 'pyflakes', 'api'], capture_output=True, text=True); bad = [l for l in (out.stdout + out.stderr).splitlines() if 'undefined name' in l]; print('\n'.join(bad)); sys.exit(1 if bad else 0)"
+
       - name: Run Security and XSS Scans
         run: |
           chmod +x tests/xss_scan.sh

@@ -1,12 +1,12 @@
 {
-  "version": "1.6.2",
-  "name": "ZclockID Enterprise v1.6.2",
+  "version": "1.6.3",
+  "name": "ZclockID Enterprise v1.6.3",
   "channel": "stable",
   "release_type": "patch",
-  "published_at": "2026-12-09T12:05:00Z",
-  "summary": "Release v1.6.2: Fixed AD realm resolution in license request info and added per-domain license replication across paired SYSVOL partner DCs.",
-  "notes": "### What's Changed in v1.6.2:\n* **AD Realm Resolution Fix (F8):** `_get_ad_realm()` now imports `get_primary_realm` from `api.services.system_service` and logs lookup/import errors instead of swallowing them.\n* **Per-Domain License Replication (F9):** Uploading or removing a license on any DC pushes the change to all paired SYSVOL partner DCs via `X-Zclock-Sync-Secret` (`/api/v1/license/sync`), verifying signature and `domain_sid` before accepting. `/api/v1/license/status` now includes `\"source\": \"local\" | \"replicated:<partner>\"`.",
-  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.6.2_all.deb",
-  "package_name": "zclockid_1.6.2_all.deb",
+  "published_at": "2026-12-09T16:00:00Z",
+  "summary": "Release v1.6.3: Critical setup/export import fixes, pinned TLS for license replication, partner reconciliation, and zclock-sysvold idle CPU fix.",
+  "notes": "### What's Changed in v1.6.3:\n* **Setup & Export Fixes (M1, N2):** Added missing `Path` import in `api/routers/auth.py` (fixing `/api/v1/setup/status` & `/setup/provision`), fixed `csv`/`logging` in `api/routers/system.py` (fixing `/api/v1/reports/export/csv`) and `logger` in `api/routers/dns.py`, and added `pyflakes` undefined-name check to CI.\n* **Pinned TLS & Partner Reconciliation (N1, N3, N4):** Enforced SHA-256 certificate fingerprint pinning on outbound license sync (`api/core/licensing/replication.py`), updated license removal dialog/toast with per-partner results, and added automatic license reconciliation on partner pairing and every 24h.\n* **Sysvol Daemon Idle CPU Fix (F10):** Cached `(size, mtime, sha256)` in `zclock-sysvold` and skipped redundant state writes when unchanged, reducing idle scan overhead to ~0.17 ms.\n* **CSP Smoke Test Isolation (F11):** Route-mocked public registration and OTP requests in `tests/csp_smoke.py` with reserved test number `+15550000100`.",
+  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.6.3_all.deb",
+  "package_name": "zclockid_1.6.3_all.deb",
   "min_version_required": "1.0.0"
 }

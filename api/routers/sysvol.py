@@ -420,6 +420,11 @@ def add_sysvol_partner(req: SysvolPartnerRequest, user: dict = Depends(require_r
     write_partners_file_atomic({"partners": existing})
 
     run_cmd(["systemctl", "restart", "zclock-sysvold"])
+    try:
+        from api.core.licensing import reconcile_license_with_partners
+        reconcile_license_with_partners(partners=existing)
+    except Exception:
+        pass
     username = user.get("username") or user.get("sub", "unknown")
     log_audit("SYSVOL_PARTNER_ADDED", username, req.ip_address, "SUCCESS", {
         "name": req.name,
@@ -472,6 +477,11 @@ def repin_sysvol_partner(partner_ip: str, req: Optional[SysvolRepinRequest] = No
 
     write_partners_file_atomic({"partners": partners})
     run_cmd(["systemctl", "restart", "zclock-sysvold"])
+    try:
+        from api.core.licensing import reconcile_license_with_partners
+        reconcile_license_with_partners(partners=partners)
+    except Exception:
+        pass
     username = user.get("username") or user.get("sub", "unknown")
     log_audit("SYSVOL_PARTNER_REPINNED", username, partner_ip, "SUCCESS", {
         "old_fingerprint": old_fp,

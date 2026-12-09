@@ -96,9 +96,9 @@ def test_public_paths_remain_accessible_without_token():
     """Verifies that explicitly declared public endpoints do not return 401."""
     client = TestClient(app, raise_server_exceptions=False, client=("127.0.0.1", 50000))
 
-    # 1. Setup status must be public
+    # 1. Setup status must be public and return 200
     res_status = client.get("/api/v1/setup/status")
-    assert res_status.status_code != 401, f"/setup/status returned 401: {res_status.text}"
+    assert res_status.status_code == 200, f"/setup/status returned {res_status.status_code}: {res_status.text}"
 
     # 2. Public self-registration config must be public
     res_reg_cfg = client.get("/api/v1/public/register/config")
@@ -111,6 +111,57 @@ def test_public_paths_remain_accessible_without_token():
     # 4. Auth login must be public (not 401 for missing token; returns 422 for missing body)
     res_login = client.post("/api/v1/auth/login", json={})
     assert res_login.status_code != 401, f"/auth/login returned 401: {res_login.text}"
+
+
+def test_setup_status_and_provision_fresh_vs_locked(tmp_path, monkeypatch):
+    """Verifies /setup/status and /setup/provision with no lock files (fresh) vs locked (403)."""
+    import api.core.config as cfg_mod
+    import api.db.init_db as init_db_mod
+    from unittest.mock import patch
+
+    db_file = tmp_path / "fresh.db"
+    init_db_mod.init_db(db_file)
+    monkeypatch.setattr(cfg_mod, "DB_PATH", db_file)
+    monkeypatch.setattr(auth_mod, "DB_PATH", db_file)
+    monkeypatch.setattr(auth_mod, "SETUP_LOCK_FILE", tmp_path / "setup.lock")
+    monkeypatch.setattr(auth_mod, "AD_CREDS_FILE", tmp_path / "ad_creds")
+
+    # Ensure no system lock files interfere
+    orig_exists = Path.exists
+    def _mock_exists(self):
+        if str(self) in ("/etc/zclockid/setup.lock", "/zclockid/config/setup.lock", "/var/lib/zclockid/.setup_locked", "/etc/samba/smb.conf"):
+            return False
+        return orig_exists(self)
+    monkeypatch.setattr(Path, "exists", _mock_exists)
+
+    client = TestClient(app, raise_server_exceptions=False, client=("127.0.0.1", 50000))
+
+    # Fresh install: setup/status -> 200 with is_configured=False
+    st_fresh = client.get("/api/v1/setup/status")
+    assert st_fresh.status_code == 200
+    assert st_fresh.json()["is_configured"] is False
+
+    # Fresh install: setup/provision proceeds past lock check (e.g. fails on password complexity or mock, NOT 403)
+    with patch("api.routers.auth.get_setup_status", return_value={"is_configured": False, "setup_lock": False}):
+        res_prov = client.post("/api/v1/setup/provision", json={
+            "admin_username": "admin",
+            "admin_password": "<choose-a-strong-password>",
+            "realm": "CORP.EXAMPLE.COM",
+            "domain_netbios": "CORP",
+            "ad_admin_password": "<choose-a-strong-password>",
+        })
+        assert res_prov.status_code != 403
+
+    # Locked: setup/provision -> 403
+    (tmp_path / "setup.lock").write_text("PROVISIONED=1\n", encoding="utf-8")
+    res_locked = client.post("/api/v1/setup/provision", json={
+        "admin_username": "admin",
+        "admin_password": "<choose-a-strong-password>",
+        "realm": "CORP.EXAMPLE.COM",
+        "domain_netbios": "CORP",
+        "ad_admin_password": "<choose-a-strong-password>",
+    })
+    assert res_locked.status_code == 403
 
 
 def test_setup_provision_locked_returns_403(tmp_path):

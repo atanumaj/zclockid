@@ -8,7 +8,6 @@ for ZclockID Enterprise Licenses.
 import logging
 from pathlib import Path
 from typing import Optional, Dict, Any, List
-import requests
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Depends, Response
 from pydantic import BaseModel
 
@@ -20,6 +19,8 @@ from api.core.licensing import (
     verify_license_text,
     set_license_source,
     trigger_background_refresh,
+    push_license_to_partners,
+    verify_partner_tls,
     FREE_TIER_MAX_USERS,
 )
 from api.routers.auth import get_session_user, require_role
@@ -32,29 +33,8 @@ router = APIRouter(prefix="/api/v1/license", tags=["License & Subscription"])
 
 
 def _push_license_to_partners(action: str, license_text: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Replicates license install or removal to all paired SYSVOL partner DCs."""
-    results = []
-    for partner in _load_partners_list():
-        ip = (partner.get("ip_address") or "").strip()
-        secret = (partner.get("shared_secret") or "").strip()
-        port = partner.get("port") or 443
-        if not ip or not secret:
-            continue
-        url = f"https://{ip}:{port}/api/v1/license/sync"
-        headers = {"X-Zclock-Sync-Secret": secret}
-        try:
-            if action == "install":
-                resp = requests.post(url, json={"license_text": license_text}, headers=headers, verify=False, timeout=5)
-            else:
-                resp = requests.delete(url, headers=headers, verify=False, timeout=5)
-            ok = 200 <= resp.status_code < 300
-            results.append({"partner": ip, "ok": ok, "status_code": resp.status_code})
-            if not ok:
-                logger.warning("License %s replication to partner %s returned %s", action, ip, resp.status_code)
-        except Exception as exc:
-            logger.warning("License %s replication to partner %s failed: %s", action, ip, exc)
-            results.append({"partner": ip, "ok": False, "error": str(exc)})
-    return results
+    """Replicates license install or removal to all paired SYSVOL partner DCs with pinned TLS."""
+    return push_license_to_partners(action, license_text=license_text, partners=_load_partners_list())
 
 def require_admin(user: dict = Depends(get_session_user)) -> dict:
     role = user.get("role", "")
@@ -161,6 +141,14 @@ def remove_license(user: dict = Depends(require_admin)):
         "license": get_license_status(),
         "replication": replication,
     }
+
+
+@router.get("/sync")
+def get_replicated_license_status(
+    partner: dict = Depends(verify_sysvol_sync_access),
+):
+    """Returns local license status to an authenticated SYSVOL partner DC for reconciliation."""
+    return get_license_status()
 
 
 @router.post("/sync")

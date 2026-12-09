@@ -103,6 +103,8 @@ type SysvolDaemon struct {
 	partnerStatuses map[string]PartnerStatus
 	statusMutex     sync.RWMutex
 	localSecret     string
+	manifestCache   map[string]FileInfo
+	cacheMutex      sync.Mutex
 }
 
 func getEnv(key, fallback string) string {
@@ -442,6 +444,7 @@ func NewSysvolDaemon(sysvolPath string, debounceSec int) *SysvolDaemon {
 		debounceSec:     time.Duration(debounceSec) * time.Second,
 		partnerStatuses: make(map[string]PartnerStatus),
 		localSecret:     getOrCreateSecret(),
+		manifestCache:   make(map[string]FileInfo),
 	}
 }
 
@@ -499,6 +502,10 @@ func (d *SysvolDaemon) GetLocalManifest() map[string]FileInfo {
 		return manifest
 	}
 
+	d.cacheMutex.Lock()
+	prevCache := d.manifestCache
+	d.cacheMutex.Unlock()
+
 	_ = filepath.Walk(d.sysvolPath, func(path string, info os.FileInfo, err error) error {
 		if err != nil || info.IsDir() {
 			return nil
@@ -507,6 +514,15 @@ func (d *SysvolDaemon) GetLocalManifest() map[string]FileInfo {
 		relPath, err := filepath.Rel(d.sysvolPath, path)
 		if err != nil {
 			return nil
+		}
+
+		curMtime := float64(info.ModTime().UnixNano()) / 1e9
+		curSize := info.Size()
+		if prevCache != nil {
+			if cached, ok := prevCache[relPath]; ok && cached.Size == curSize && math.Abs(cached.Mtime-curMtime) < 1e-6 && cached.Hash != "" {
+				manifest[relPath] = cached
+				return nil
+			}
 		}
 
 		f, err := os.Open(path)
@@ -522,13 +538,30 @@ func (d *SysvolDaemon) GetLocalManifest() map[string]FileInfo {
 
 		manifest[relPath] = FileInfo{
 			Hash:  hex.EncodeToString(h.Sum(nil)),
-			Mtime: float64(info.ModTime().UnixNano()) / 1e9,
-			Size:  info.Size(),
+			Mtime: curMtime,
+			Size:  curSize,
 		}
 		return nil
 	})
 
+	d.cacheMutex.Lock()
+	d.manifestCache = manifest
+	d.cacheMutex.Unlock()
+
 	return manifest
+}
+
+func manifestsEqual(a, b map[string]FileInfo) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, va := range a {
+		vb, ok := b[k]
+		if !ok || va.Hash != vb.Hash || va.Size != vb.Size || math.Abs(va.Mtime-vb.Mtime) >= 1e-6 {
+			return false
+		}
+	}
+	return true
 }
 
 func (d *SysvolDaemon) LoadConfig() (PartnersConfig, error) {
@@ -862,9 +895,14 @@ func (d *SysvolDaemon) SyncPartner(p Partner) bool {
 		}
 	}
 
-	// 4. Update local state files snapshot and save
-	state.Files = d.GetLocalManifest()
-	d.SaveState(state)
+	// 4. Update local state files snapshot and save only if changed
+	if changed {
+		state.Files = d.GetLocalManifest()
+		d.SaveState(state)
+	} else if !manifestsEqual(state.Files, localManifest) {
+		state.Files = localManifest
+		d.SaveState(state)
+	}
 
 	d.statusMutex.Lock()
 	d.partnerStatuses[p.IPAddress] = PartnerStatus{
@@ -929,11 +967,13 @@ func (d *SysvolDaemon) Run(ctx context.Context) {
 			log.Println("[zclock-sysvold] Daemon loop terminating via context...")
 			return
 		case <-ticker.C:
-			// 1. Scan and detect local file changes & deletions
+			// 1. Scan and detect local file changes & deletions (skip state rewrite if unchanged)
 			st := d.LoadState()
 			currManifest := d.GetLocalManifest()
-			d.UpdateLocalStateOnScan(currManifest, &st)
-			d.SaveState(st)
+			if !manifestsEqual(st.Files, currManifest) {
+				d.UpdateLocalStateOnScan(currManifest, &st)
+				d.SaveState(st)
+			}
 
 			var maxMtime int64 = 0
 			for _, info := range currManifest {

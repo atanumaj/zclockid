@@ -326,7 +326,16 @@ def trigger_background_refresh(reason: str = "mutation") -> None:
 
 def _counter_loop() -> None:
     refresh_user_count("startup")
+    last_reconcile = 0.0
     while True:
+        now = time.time()
+        if (now - last_reconcile) >= 86400:
+            try:
+                from api.core.licensing.replication import reconcile_license_with_partners
+                reconcile_license_with_partners()
+                last_reconcile = now
+            except Exception as exc:
+                logger.warning("24h license reconciliation failed: %s", exc)
         time.sleep(COUNT_REFRESH_SECONDS)
         refresh_user_count("periodic")
 

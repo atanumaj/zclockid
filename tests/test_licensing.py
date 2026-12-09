@@ -472,6 +472,7 @@ def test_f8_get_ad_realm_and_request_info_without_mocking_import(lic_env, tmp_pa
 
 
 def test_f9_license_replication_pdc_to_bdc_and_wrong_domain_rejected(lic_env, monkeypatch):
+    import api.core.licensing.replication as lic_rep
     import api.routers.license as lic_router
     import api.routers.sysvol as sysvol_router
 
@@ -481,9 +482,16 @@ def test_f9_license_replication_pdc_to_bdc_and_wrong_domain_rejected(lic_env, mo
     monkeypatch.setattr(lic_verify, "_query_local_domain_sid_ldb", lambda: "S-1-5-21-111-222-333")
     _set_cached_count(lic_env["db"], 50)
 
-    partner_list = [{"ip_address": "127.0.0.1", "hostname": "pdc01", "shared_secret": "sync-secret-123", "port": 443}]
+    partner_list = [{
+        "ip_address": "127.0.0.1",
+        "hostname": "pdc01",
+        "shared_secret": "sync-secret-123",
+        "port": 443,
+        "cert_fingerprint": "aa" * 32,
+    }]
     monkeypatch.setattr(lic_router, "_load_partners_list", lambda: partner_list)
     monkeypatch.setattr(sysvol_router, "_load_partners_list", lambda: partner_list)
+    monkeypatch.setattr(lic_rep, "verify_partner_tls", lambda ip, port, fp: (True, None, None))
 
     forwarded_calls = []
 
@@ -496,7 +504,7 @@ def test_f9_license_replication_pdc_to_bdc_and_wrong_domain_rejected(lic_env, mo
         r = lic_env["client"].post("/api/v1/license/sync", json=json, headers=headers)
         return _FakeResp(r.status_code)
 
-    monkeypatch.setattr(lic_router.requests, "post", _fake_post)
+    monkeypatch.setattr(lic_rep.requests, "post", _fake_post)
 
     lic_good = _make_signed_license(
         lic_env["priv"],
@@ -543,3 +551,136 @@ def test_f9_license_replication_pdc_to_bdc_and_wrong_domain_rejected(lic_env, mo
     assert res_bad.status_code == 400
     st_after = lic_env["client"].get("/api/v1/license/status", headers=lic_env["ro_headers"]).json()
     assert st_after["license_id"] == "LIC-DOMAIN-1"
+
+
+def test_n1_mismatched_or_missing_fingerprint_refuses_without_sending_request(monkeypatch):
+    import api.core.licensing.replication as lic_rep
+
+    sent = []
+    monkeypatch.setattr(lic_rep.requests, "post", lambda *a, **kw: sent.append(a))
+    monkeypatch.setattr(lic_rep.ssl, "get_server_certificate", lambda addr, timeout=5: "unused")
+    monkeypatch.setattr(lic_rep.ssl, "PEM_cert_to_DER_cert", lambda pem: b"fake-cert-bytes")
+
+    # Mismatched fingerprint -> no request sent, ok=False
+    res_mismatch = lic_rep.push_license_to_partners(
+        "install",
+        license_text="dummy",
+        partners=[{
+            "ip_address": "10.0.0.2",
+            "shared_secret": "sec",
+            "cert_fingerprint": "00" * 32,
+        }],
+    )
+    assert len(sent) == 0
+    assert res_mismatch[0]["ok"] is False
+
+    # Missing fingerprint -> no request sent, ok=False
+    res_missing = lic_rep.push_license_to_partners(
+        "install",
+        license_text="dummy",
+        partners=[{"ip_address": "10.0.0.2", "shared_secret": "sec"}],
+    )
+    assert len(sent) == 0
+    assert res_missing[0]["ok"] is False
+
+
+def test_n2_audit_csv_export_returns_200_and_header(lic_env, monkeypatch):
+    import api.routers.system as sys_mod
+    monkeypatch.setattr(sys_mod, "DB_PATH", lic_env["db"])
+
+    res = lic_env["client"].get("/api/v1/reports/export/csv", headers=lic_env["admin_headers"])
+    assert res.status_code == 200
+    assert "ID,Timestamp,Event Type,Actor,Target,Status,Details" in res.text
+
+
+def test_n3_license_removal_replicates_to_all_partners(lic_env, monkeypatch):
+    import api.core.licensing.replication as lic_rep
+    import api.routers.license as lic_router
+    import api.routers.sysvol as sysvol_router
+
+    lic_env["lic_file"].parent.mkdir(parents=True, exist_ok=True)
+    lic_env["lic_file"].write_text("dummy", encoding="utf-8")
+
+    partner_list = [{
+        "ip_address": "127.0.0.1",
+        "hostname": "bdc01",
+        "shared_secret": "sync-secret-123",
+        "cert_fingerprint": "aa" * 32,
+    }]
+    monkeypatch.setattr(lic_router, "_load_partners_list", lambda: partner_list)
+    monkeypatch.setattr(sysvol_router, "_load_partners_list", lambda: partner_list)
+    monkeypatch.setattr(lic_rep, "verify_partner_tls", lambda ip, port, fp: (True, None, None))
+
+    deleted_urls = []
+
+    class _FakeResp:
+        def __init__(self, status_code):
+            self.status_code = status_code
+
+    def _fake_delete(url, headers=None, verify=False, timeout=5):
+        deleted_urls.append(url)
+        r = lic_env["client"].delete("/api/v1/license/sync", headers=headers)
+        return _FakeResp(r.status_code)
+
+    monkeypatch.setattr(lic_rep.requests, "delete", _fake_delete)
+
+    res = lic_env["client"].delete("/api/v1/license/remove", headers=lic_env["admin_headers"])
+    assert res.status_code == 200
+    assert len(deleted_urls) == 1
+    assert res.json()["replication"][0]["ok"] is True
+
+
+def test_n4_reconcile_pushes_to_free_tier_and_never_overwrites_newer_or_higher(lic_env, monkeypatch):
+    import api.core.licensing.replication as lic_rep
+
+    lic_local = _make_signed_license(
+        lic_env["priv"],
+        {
+            "license_id": "LIC-LOCAL",
+            "organization": "Org",
+            "max_users": 500,
+            "issued_date": "2026-12-01",
+            "expiry_date": "PERPETUAL",
+            "is_perpetual": True,
+        },
+    )
+    ok, _, err = lic_pkg.install_license_file(lic_local)
+    assert ok, err
+
+    monkeypatch.setattr(lic_rep, "verify_partner_tls", lambda ip, port, fp: (True, None, None))
+    pushed_to = []
+
+    class _FakeResp:
+        def __init__(self, status_code, data=None):
+            self.status_code = status_code
+            self._data = data or {}
+
+        def json(self):
+            return self._data
+
+    partner_states = {
+        "10.0.0.10": {"status": "FREE_TIER", "is_licensed": False},
+        "10.0.0.11": {"status": "ACTIVE", "is_licensed": True, "issued_date": "2026-12-05", "max_users": 500},
+        "10.0.0.12": {"status": "ACTIVE", "is_licensed": True, "issued_date": "2026-12-01", "max_users": 1000},
+    }
+
+    def _fake_get(url, headers=None, verify=False, timeout=5):
+        ip = url.split("//")[1].split(":")[0]
+        return _FakeResp(200, partner_states[ip])
+
+    def _fake_post(url, json=None, headers=None, verify=False, timeout=5):
+        ip = url.split("//")[1].split(":")[0]
+        pushed_to.append(ip)
+        return _FakeResp(200)
+
+    monkeypatch.setattr(lic_rep.requests, "get", _fake_get)
+    monkeypatch.setattr(lic_rep.requests, "post", _fake_post)
+
+    partners = [
+        {"ip_address": "10.0.0.10", "shared_secret": "s1", "cert_fingerprint": "aa" * 32},
+        {"ip_address": "10.0.0.11", "shared_secret": "s2", "cert_fingerprint": "bb" * 32},
+        {"ip_address": "10.0.0.12", "shared_secret": "s3", "cert_fingerprint": "cc" * 32},
+    ]
+    res = lic_rep.reconcile_license_with_partners(partners=partners)
+    assert pushed_to == ["10.0.0.10"]
+    assert len(res) == 3

@@ -11,11 +11,14 @@ import time
 import base64
 import ssl
 import json
+import logging
 import shutil
 import uuid
 from pathlib import Path
 import urllib.request
 from typing import Dict, Any, List, Optional
+
+logger = logging.getLogger(__name__)
 import dns.message
 import dns.rdatatype
 import dns.rcode

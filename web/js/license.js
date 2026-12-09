@@ -500,7 +500,7 @@ function downloadActiveLicense() {
 
 // Remove License
 async function confirmAndRemoveLicense() {
-    if (!confirm("Are you sure you want to remove this enterprise license?\n\nThe appliance will revert to the Free Community Tier (up to 200 users).")) {
+    if (!confirm("Are you sure you want to remove this enterprise license?\n\nThis removes the license from all paired domain controllers and reverts to the Free Community Tier (up to 200 users).")) {
         return;
     }
 
@@ -511,12 +511,19 @@ async function confirmAndRemoveLicense() {
         });
         const data = await res.json();
         if (res.ok) {
-            alert(data.message || "License removed successfully. Appliance reverted to Community Free Tier.");
+            const rep = Array.isArray(data.replication) && data.replication.length > 0
+                ? ' | Partners: ' + data.replication.map((r) => `${r.partner}: ${r.ok ? 'OK' : 'FAILED'}`).join(', ')
+                : '';
+            const msg = (data.message || "License removed successfully. Appliance reverted to Community Free Tier.") + rep;
+            if (typeof showToast === 'function') showToast(msg, 'success', 6000);
+            else alert(msg);
             fetchLicenseStatus();
         } else {
-            alert(`Failed to remove license: ${data.detail}`);
+            if (typeof showToast === 'function') showToast(`Failed to remove license: ${data.detail}`, 'error');
+            else alert(`Failed to remove license: ${data.detail}`);
         }
     } catch (err) {
-        alert(`Error removing license: ${err.message}`);
+        if (typeof showToast === 'function') showToast(`Error removing license: ${err.message}`, 'error');
+        else alert(`Error removing license: ${err.message}`);
     }
 }

@@ -9,6 +9,7 @@ import secrets
 import sqlite3
 from api.db.connection import get_db
 import logging
+from pathlib import Path
 from fastapi import APIRouter, HTTPException, status, Header, Request, Depends
 from fastapi.responses import JSONResponse
 from typing import Optional
