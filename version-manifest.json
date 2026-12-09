@@ -1,12 +1,12 @@
 {
-  "version": "1.6.1",
-  "name": "ZclockID Enterprise v1.6.1",
+  "version": "1.6.2",
+  "name": "ZclockID Enterprise v1.6.2",
   "channel": "stable",
   "release_type": "patch",
-  "published_at": "2026-12-09T12:00:00Z",
-  "summary": "Release v1.6.1: Sysvol peer replication exemption, fail-closed domain SID binding with 24h/DB cache, 30-day consecutive under-limit grace reset, and middleware auth/error hardening.",
-  "notes": "### What's Changed in v1.6.1:\n* **Sysvol Peer Replication Exempt (F1):** Added `/api/v1/sysvol/file` and `/api/v1/sysvol/manifest` to `EXEMPT_PREFIXES` so peer DC replication is never blocked in read-only mode.\n* **Domain SID Caching & Fail-Closed Binding (F2, F6):** Cached `get_local_domain_sid()` in memory (24h TTL, refreshed on license upload) and `license_state.domain_sid`; `check_domain_binding()` falls back to DB cache and fails closed (`INVALID_BINDING`) if no SID was ever recorded.\n* **30-Day Consecutive Under-Limit Grace Reset (F3):** `reconcile_over_limit_state()` tracks `under_limit_since` and clears `first_over_limit_at` only after staying under the limit for 30 consecutive days.\n* **Middleware Auth & Visibility Hardening (F4, F5):** `enforce_license_readonly` validates Bearer sessions and API keys before returning `402` (invalid credentials fall through to `401`) and logs/audits `LICENSE_GATE_ERROR` on exceptions.\n* **Request License Mailto Fix (F7):** Uses unencoded server-validated `sales_contact` in `mailto:` while keeping `encodeURIComponent` for subject and body.",
-  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.6.1_all.deb",
-  "package_name": "zclockid_1.6.1_all.deb",
+  "published_at": "2026-12-09T12:05:00Z",
+  "summary": "Release v1.6.2: Fixed AD realm resolution in license request info and added per-domain license replication across paired SYSVOL partner DCs.",
+  "notes": "### What's Changed in v1.6.2:\n* **AD Realm Resolution Fix (F8):** `_get_ad_realm()` now imports `get_primary_realm` from `api.services.system_service` and logs lookup/import errors instead of swallowing them.\n* **Per-Domain License Replication (F9):** Uploading or removing a license on any DC pushes the change to all paired SYSVOL partner DCs via `X-Zclock-Sync-Secret` (`/api/v1/license/sync`), verifying signature and `domain_sid` before accepting. `/api/v1/license/status` now includes `\"source\": \"local\" | \"replicated:<partner>\"`.",
+  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.6.2_all.deb",
+  "package_name": "zclockid_1.6.2_all.deb",
   "min_version_required": "1.0.0"
 }
