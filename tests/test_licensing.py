@@ -457,3 +457,89 @@ def test_f6_domain_sid_cached_in_memory_and_refreshed_on_upload(lic_env, monkeyp
     ok, _, err = lic_pkg.install_license_file(lic_bound)
     assert ok, err
     assert len(calls) == 2  # refreshed on license upload
+
+
+def test_f8_get_ad_realm_and_request_info_without_mocking_import(lic_env, tmp_path, monkeypatch):
+    import api.services.system_service as sys_svc
+    smb_conf = tmp_path / "smb.conf"
+    smb_conf.write_text("[global]\n\trealm = CORP.EXAMPLE.COM\n", encoding="utf-8")
+    monkeypatch.setattr(sys_svc, "SMB_CONF_FILE", smb_conf)
+
+    assert lic_pkg._get_ad_realm() == "CORP.EXAMPLE.COM"
+    info = lic_pkg.get_request_info()
+    assert info["realm"] == "CORP.EXAMPLE.COM"
+    assert info["realm"] != "UNCONFIGURED"
+
+
+def test_f9_license_replication_pdc_to_bdc_and_wrong_domain_rejected(lic_env, monkeypatch):
+    import api.routers.license as lic_router
+    import api.routers.sysvol as sysvol_router
+
+    monkeypatch.setattr(lic_verify, "_domain_sid_cache", None)
+    monkeypatch.setattr(lic_verify, "_domain_sid_cached_at", 0.0)
+    monkeypatch.setattr(lic_verify, "DB_PATH", lic_env["db"])
+    monkeypatch.setattr(lic_verify, "_query_local_domain_sid_ldb", lambda: "S-1-5-21-111-222-333")
+    _set_cached_count(lic_env["db"], 50)
+
+    partner_list = [{"ip_address": "127.0.0.1", "hostname": "pdc01", "shared_secret": "sync-secret-123", "port": 443}]
+    monkeypatch.setattr(lic_router, "_load_partners_list", lambda: partner_list)
+    monkeypatch.setattr(sysvol_router, "_load_partners_list", lambda: partner_list)
+
+    forwarded_calls = []
+
+    class _FakeResp:
+        def __init__(self, status_code):
+            self.status_code = status_code
+
+    def _fake_post(url, json=None, headers=None, verify=False, timeout=5):
+        forwarded_calls.append((url, json, headers))
+        r = lic_env["client"].post("/api/v1/license/sync", json=json, headers=headers)
+        return _FakeResp(r.status_code)
+
+    monkeypatch.setattr(lic_router.requests, "post", _fake_post)
+
+    lic_good = _make_signed_license(
+        lic_env["priv"],
+        {
+            "license_id": "LIC-DOMAIN-1",
+            "organization": "Domain Corp",
+            "max_users": 500,
+            "expiry_date": "PERPETUAL",
+            "is_perpetual": True,
+            "domain_sid": "S-1-5-21-111-222-333",
+        },
+    )
+    res_up = lic_env["client"].post(
+        "/api/v1/license/upload",
+        files={"file": ("zclockid.lic", lic_good.encode("utf-8"))},
+        headers=lic_env["admin_headers"],
+    )
+    assert res_up.status_code == 200
+    assert len(forwarded_calls) == 1
+    assert res_up.json()["replication"][0]["ok"] is True
+
+    # After partner sync ran /sync, status is ACTIVE and source is replicated:pdc01
+    st = lic_env["client"].get("/api/v1/license/status", headers=lic_env["ro_headers"]).json()
+    assert st["status"] == "ACTIVE"
+    assert st["source"] == "replicated:pdc01"
+
+    # Wrong-domain license from partner is rejected (400) and does not overwrite valid license
+    lic_wrong = _make_signed_license(
+        lic_env["priv"],
+        {
+            "license_id": "LIC-OTHER-DOMAIN",
+            "organization": "Other Corp",
+            "max_users": 500,
+            "expiry_date": "PERPETUAL",
+            "is_perpetual": True,
+            "domain_sid": "S-1-5-21-999-888-777",
+        },
+    )
+    res_bad = lic_env["client"].post(
+        "/api/v1/license/sync",
+        json={"license_text": lic_wrong},
+        headers={"X-Zclock-Sync-Secret": "sync-secret-123"},
+    )
+    assert res_bad.status_code == 400
+    st_after = lic_env["client"].get("/api/v1/license/status", headers=lic_env["ro_headers"]).json()
+    assert st_after["license_id"] == "LIC-DOMAIN-1"

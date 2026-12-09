@@ -38,7 +38,8 @@ def ensure_license_state_table(db_path=None) -> None:
                 last_error TEXT,
                 first_over_limit_at REAL,
                 under_limit_since REAL,
-                domain_sid TEXT
+                domain_sid TEXT,
+                license_source TEXT DEFAULT 'local'
             )
             """
         )
@@ -51,6 +52,11 @@ def ensure_license_state_table(db_path=None) -> None:
         if "domain_sid" not in cols:
             try:
                 conn.execute("ALTER TABLE license_state ADD COLUMN domain_sid TEXT")
+            except Exception:
+                pass
+        if "license_source" not in cols:
+            try:
+                conn.execute("ALTER TABLE license_state ADD COLUMN license_source TEXT DEFAULT 'local'")
             except Exception:
                 pass
         conn.commit()
@@ -137,7 +143,7 @@ def get_license_state(db_path=None) -> Dict[str, Any]:
         ensure_license_state_table(target_db)
         with get_db(target_db) as conn:
             row = conn.execute(
-                "SELECT count, counted_at, last_error, first_over_limit_at, under_limit_since, domain_sid FROM license_state WHERE id = 1"
+                "SELECT count, counted_at, last_error, first_over_limit_at, under_limit_since, domain_sid, license_source FROM license_state WHERE id = 1"
             ).fetchone()
             if row:
                 return {
@@ -147,6 +153,7 @@ def get_license_state(db_path=None) -> Dict[str, Any]:
                     "first_over_limit_at": row["first_over_limit_at"],
                     "under_limit_since": row["under_limit_since"],
                     "domain_sid": row["domain_sid"],
+                    "license_source": row["license_source"] or "local",
                 }
     except Exception as e:
         logger.warning("Failed to read license_state: %s", e)
@@ -157,7 +164,24 @@ def get_license_state(db_path=None) -> Dict[str, Any]:
         "first_over_limit_at": None,
         "under_limit_since": None,
         "domain_sid": None,
+        "license_source": "local",
     }
+
+
+def set_license_source(source: str, db_path=None) -> None:
+    """Persists whether the active license was installed locally or replicated from a partner."""
+    target_db = db_path or DB_PATH
+    ensure_license_state_table(target_db)
+    with get_db(target_db) as conn:
+        conn.execute(
+            """
+            INSERT INTO license_state (id, license_source)
+            VALUES (1, ?)
+            ON CONFLICT(id) DO UPDATE SET license_source = excluded.license_source
+            """,
+            (source or "local",),
+        )
+        conn.commit()
 
 
 def get_cached_user_count(db_path=None) -> Optional[int]:

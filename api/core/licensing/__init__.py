@@ -5,9 +5,12 @@ Unified Ed25519 license verification, single-source AD user counting,
 read-only add-on gating, and license request metadata.
 """
 
+import logging
 import socket
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+
+logger = logging.getLogger("zclockid.licensing")
 
 from api.core.config import APP_VERSION
 from api.core.licensing.constants import (
@@ -24,6 +27,7 @@ from api.core.licensing.counter import (
     get_license_state,
     reconcile_over_limit_state,
     refresh_user_count,
+    set_license_source,
     start_license_counter_worker,
     trigger_background_refresh,
 )
@@ -52,12 +56,12 @@ from api.core.licensing.verify import (
 
 def _get_ad_realm() -> str:
     try:
-        from api.services.samdb_service import get_primary_realm
+        from api.services.system_service import get_primary_realm
         realm = get_primary_realm()
         if realm:
             return realm
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("Failed to resolve AD realm: %s", exc)
     return "UNCONFIGURED"
 
 
@@ -295,6 +299,7 @@ def get_license_status(current_user_count: Optional[int] = None) -> Dict[str, An
     status_dict["counted_at"] = state.get("counted_at")
     status_dict["count_error"] = state.get("last_error")
     status_dict["sales_contact"] = sales_email
+    status_dict["source"] = state.get("license_source") or "local"
     status_dict["request_info"] = get_request_info(status_dict)
     return status_dict
 
@@ -327,6 +332,7 @@ __all__ = [
     "load_public_key",
     "refresh_user_count",
     "remove_installed_license",
+    "set_license_source",
     "start_license_counter_worker",
     "trigger_background_refresh",
     "verify_license_text",

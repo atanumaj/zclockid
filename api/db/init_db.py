@@ -735,7 +735,8 @@ def init_db(db_path=None):
             last_error TEXT,
             first_over_limit_at REAL,
             under_limit_since REAL,
-            domain_sid TEXT
+            domain_sid TEXT,
+            license_source TEXT DEFAULT 'local'
         )
     """)
     cursor.execute("PRAGMA table_info(license_state)")
@@ -744,6 +745,8 @@ def init_db(db_path=None):
         cursor.execute("ALTER TABLE license_state ADD COLUMN under_limit_since REAL")
     if "domain_sid" not in lic_cols:
         cursor.execute("ALTER TABLE license_state ADD COLUMN domain_sid TEXT")
+    if "license_source" not in lic_cols:
+        cursor.execute("ALTER TABLE license_state ADD COLUMN license_source TEXT DEFAULT 'local'")
 
     conn.commit()
     conn.close()
