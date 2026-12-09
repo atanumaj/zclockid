@@ -1,12 +1,12 @@
 {
-  "version": "1.5.10",
-  "name": "ZclockID Enterprise v1.5.10",
+  "version": "1.6.0",
+  "name": "ZclockID Enterprise v1.6.0",
   "channel": "stable",
-  "release_type": "patch",
-  "published_at": "2026-11-27T09:55:00Z",
-  "summary": "Release v1.5.10: Viewport-safe modal scrolling across all console dialogs and sticky header/scrollable body for User Create/Edit modals.",
-  "notes": "### What's Changed in v1.5.10:\n* **Global Modal Scroll Safeguard:** Added viewport-bounded `max-height: calc(100vh - 2rem)` and `overflow-y: auto` in `web/css/app.css` so all console popups remain scrollable and never clip action/save buttons on low-resolution or non-fullscreen browser windows.\n* **User Create & Edit Modals:** Updated `#user-modal` and `#edit-user-modal` to use a fixed header and scrollable form body (`max-h-[90vh] flex flex-col`, `flex-1 overflow-y-auto custom-scroll`).",
-  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.5.10_all.deb",
-  "package_name": "zclockid_1.5.10_all.deb",
+  "release_type": "minor",
+  "published_at": "2026-12-09T07:30:00Z",
+  "summary": "Release v1.6.0: Restructured licensing subsystem (api/core/licensing), 30-day grace + read-only add-on mode, domain SID binding, background user counter, and Request License workflow.",
+  "notes": "### What's Changed in v1.6.0:\n* **Modular Licensing Package (`api/core/licensing/`):** Embedded-key-only Ed25519 verification, optional `domain_sid`/`realm` binding, single-source background AD enabled-user counter persisted in SQLite `license_state`, and fail-closed `503` if uncounted.\n* **Read-Only Add-On Mode & 30-Day Grace:** Exceeding the licensed user limit triggers a 30-day grace period before add-on write endpoints return HTTP `402 LICENSE_READONLY` (while keeping core AD/DNS/Kerberos, GETs, and end-user SSPR/auth/license/backup/update endpoints working).\n* **Request License & Console UI:** Added `Request License` modal (mailto + clipboard copy), global HTTP 402 toast, persistent top grace/read-only banner, and read-only lock indicators on add-on tabs.",
+  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.6.0_all.deb",
+  "package_name": "zclockid_1.6.0_all.deb",
   "min_version_required": "1.0.0"
 }

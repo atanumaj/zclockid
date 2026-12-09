@@ -34,6 +34,13 @@ from api.db.init_db import init_db
 from api.services.radius_service import sync_freeradius_policies
 from api.services.security_service import get_client_ip, is_ip_allowed, get_security_settings
 from api.services.log_retention_service import prune_logs_by_policy
+from api.core.licensing import (
+    audit_readonly_blocked,
+    build_readonly_error_payload,
+    get_license_status,
+    is_addon_write_request,
+    start_license_counter_worker,
+)
 
 # Subsystem API Routers
 from api.routers import (
@@ -109,6 +116,39 @@ async def add_no_cache_headers(request: Request, call_next):
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
     return response
+
+# License Read-Only Mode Enforcement Middleware for Add-On Write Endpoints
+@app.middleware("http")
+async def enforce_license_readonly(request: Request, call_next):
+    path = request.url.path
+    if is_addon_write_request(path, request.method):
+        # Preserve 401 Unauthorized on protected endpoints when no credentials are supplied
+        has_creds = bool(request.headers.get("authorization") or request.headers.get("x-api-key"))
+        if auth.is_public_path(path) or has_creds:
+            try:
+                lic_status = get_license_status()
+                if lic_status.get("readonly"):
+                    actor = "anonymous"
+                    auth_hdr = request.headers.get("authorization", "")
+                    if auth_hdr.startswith("Bearer "):
+                        tok = auth_hdr[7:].strip()
+                        try:
+                            with get_db(DB_PATH) as conn:
+                                row = conn.execute(
+                                    "SELECT username FROM sessions WHERE token = ?", (tok,)
+                                ).fetchone()
+                                if row:
+                                    actor = row["username"]
+                        except Exception:
+                            pass
+                    audit_readonly_blocked(path, actor)
+                    return JSONResponse(
+                        status_code=402,
+                        content=build_readonly_error_payload(lic_status),
+                    )
+            except Exception:
+                pass
+    return await call_next(request)
 
 # Register Subsystem Routers
 app.include_router(auth.router)
@@ -228,3 +268,4 @@ def on_startup():
     start_registration_purge_worker()
     from api.services.password_expiry_service import start_password_expiry_reminder_worker
     start_password_expiry_reminder_worker()
+    start_license_counter_worker()

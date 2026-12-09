@@ -552,6 +552,8 @@ def test_invariant_10_password_never_in_run_cmd_argv(monkeypatch):
 
     monkeypatch.setattr(samba_svc, "run_cmd", mock_run_cmd)
     monkeypatch.setattr(samba_svc, "samdb_newuser", lambda **kw: samdb_user_calls.append(kw))
+    monkeypatch.setattr(samba_svc, "get_cached_user_count", lambda: 10)
+    monkeypatch.setattr(samba_svc, "get_license_status", lambda cnt: {"can_create_user": True, "max_users": 200})
 
     test_pw = "VeryConfidentialADPassword2026!"
     ok = samba_svc.provision_user_in_ad(

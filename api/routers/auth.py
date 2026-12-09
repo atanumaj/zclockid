@@ -73,6 +73,7 @@ def _requires_fulladmin(path: str, method: str) -> bool:
         "/api/v1/system/status",
         "/api/v1/system/auth-stats/24h",
         "/api/v1/services",
+        "/api/v1/license/status",
     ):
         return False
 

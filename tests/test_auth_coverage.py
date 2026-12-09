@@ -238,6 +238,15 @@ def test_get_client_ip_proxy_trust():
     assert get_client_ip(req_ext) == "198.51.100.42"
 
 
+def test_unauthenticated_addon_write_returns_401_not_402(monkeypatch):
+    """Unauthenticated requests to protected add-on endpoints must return 401 even in license read-only mode."""
+    import api.main as main_mod
+    monkeypatch.setattr(main_mod, "get_license_status", lambda: {"readonly": True, "current_users": 250, "effective_limit": 200, "sales_contact": "sales@zclockid.com"})
+    client = TestClient(app, raise_server_exceptions=False, client=("127.0.0.1", 50000))
+    res = client.post("/api/v1/radius/settings", json={})
+    assert res.status_code == 401
+
+
 if __name__ == "__main__":
     orig_is_ip_allowed = sec_svc.is_ip_allowed
     sec_svc.is_ip_allowed = lambda ip, allowed: True if ip in ("testclient", "127.0.0.1") else orig_is_ip_allowed(ip, allowed)

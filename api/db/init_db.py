@@ -726,6 +726,17 @@ def init_db(db_path=None):
             ) VALUES (1, 180, 50000, 500, 180, 10000, 500, 100, 1000, 180, 50000, 200, 1, 0, '{}', ?)
         """, (time.time(),))
 
+    # License user count & grace-period state
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS license_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            count INTEGER,
+            counted_at REAL,
+            last_error TEXT,
+            first_over_limit_at REAL
+        )
+    """)
+
     conn.commit()
     conn.close()
 

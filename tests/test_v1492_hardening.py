@@ -196,8 +196,11 @@ def test_operator_create_user_with_target_group_domain_admins_blocked():
     assert "attacker2" not in db.users
 
 
-def test_fulladmin_create_user_with_domain_admins_allowed():
+def test_fulladmin_create_user_with_domain_admins_allowed(monkeypatch):
     """Fulladmin creating a user with groups=['Domain Admins'] -> 201 Created."""
+    import api.routers.users as users_mod
+    monkeypatch.setattr(users_mod, "get_cached_user_count", lambda: 10)
+    monkeypatch.setattr(users_mod, "get_license_status", lambda cnt: {"can_create_user": True, "max_users": 200})
     client = TestClient(app, client=("127.0.0.1", 50000))
     db = _global_mock_samdb
 

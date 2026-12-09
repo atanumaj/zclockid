@@ -15,7 +15,7 @@ import logging
 from typing import Dict, Any, List, Optional
 from api.core.config import SAMBA_LDB_PATH, DB_PATH
 from api.core.security import get_ad_creds, validate_ad_password_complexity
-from api.core.license import get_license_status
+from api.core.licensing import get_cached_user_count, get_license_status, trigger_background_refresh
 from api.services.system_service import run_cmd, log_audit, get_primary_realm
 from api.services.samba_service import parse_bw_info, format_bw_rate_str, update_user_upn
 from api.services.radius_service import sync_freeradius_policies
@@ -536,17 +536,13 @@ def create_domain_user(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail=f"Adding users to privileged group '{grp}' requires the fulladmin role."
                 )
-    # License capacity check (Free tier up to 200 users; license required above 200 users)
-    code_cnt, stdout_cnt, _ = run_cmd([
-        "ldbsearch", "-H", str(SAMBA_LDB_PATH),
-        "(&(objectClass=user)(!(objectClass=computer)))", "sAMAccountName"
-    ], timeout=5)
-    current_count = 0
-    if code_cnt == 0:
-        for line in stdout_cnt.splitlines():
-            line_str = line.strip()
-            if line_str.startswith("sAMAccountName:") and not line_str.endswith("$"):
-                current_count += 1
+    # License capacity check (single-source cached count; fail closed if never counted)
+    current_count = get_cached_user_count()
+    if current_count is None:
+        raise HTTPException(
+            status_code=503,
+            detail="License user count unavailable, try again shortly."
+        )
 
     lic_stat = get_license_status(current_count)
     if not lic_stat.get("can_create_user", True):
@@ -628,6 +624,7 @@ def create_domain_user(
         except Exception as e:
             logger.warning(f"Failed to assign user bandwidth on create: {e}")
 
+    trigger_background_refresh("user_create")
     log_audit("USER_CREATED", "admin", req.username, "SUCCESS", {"group": req.target_group, "bandwidth_profile_id": req.bandwidth_profile_id})
     return {"status": "success", "username": req.username, "message": f"User {req.username} provisioned successfully."}
 
@@ -1033,6 +1030,7 @@ def delete_domain_user(
         pass
 
     sync_freeradius_policies()
+    trigger_background_refresh("user_delete")
     log_audit("USER_DELETED", "admin", username, "SUCCESS", {})
     return {"status": "success", "message": f"User '{username}' deleted successfully."}
 

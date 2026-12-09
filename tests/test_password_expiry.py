@@ -111,6 +111,7 @@ def test_invariant_1_no_noexpiry_call_by_default():
     with patch("api.services.samba_service.samdb_setexpiry", side_effect=lambda u, **kw: expiry_calls.append((u, kw))), \
          patch("api.services.samba_service.samdb_newuser", return_value=None), \
          patch("api.services.samba_service.run_cmd", side_effect=fake_run_cmd), \
+         patch("api.services.samba_service.get_cached_user_count", return_value=10), \
          patch("api.services.samba_service.get_license_status", return_value={"can_create_user": True, "max_users": 200}), \
          patch("api.services.samba_service.get_ad_creds", return_value=("Administrator", "AdminP@ss2026!")), \
          patch("api.services.samba_service.update_user_upn", return_value=True), \
@@ -223,6 +224,7 @@ def test_invariant_2b_domain_functional_level_warning_never_fails_creation():
          patch("api.services.password_expiry_service.get_ad_creds", return_value=("Administrator", "AdminP@ss2026!")), \
          patch("api.services.samba_service.run_cmd", side_effect=fake_run_cmd), \
          patch("api.services.samba_service.samdb_newuser", return_value=None), \
+         patch("api.services.samba_service.get_cached_user_count", return_value=10), \
          patch("api.services.samba_service.get_license_status", return_value={"can_create_user": True, "max_users": 200}), \
          patch("api.services.samba_service.get_ad_creds", return_value=("Administrator", "AdminP@ss2026!")):
 

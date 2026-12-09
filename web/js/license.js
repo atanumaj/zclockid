@@ -1,5 +1,6 @@
 // ==================== ZCLOCKID ENTERPRISE LICENSE CONTROLLER ====================
 let stagedLicenseFile = null;
+let lastLicenseStatus = null;
 
 async function fetchLicenseStatus() {
     try {
@@ -9,11 +10,211 @@ async function fetchLicenseStatus() {
             return;
         }
         const data = await res.json();
+        lastLicenseStatus = data;
+        updateLicenseReadonlyUI(data);
         renderLicenseStatus(data);
+        return data;
     } catch (err) {
         console.error("Error fetching license status:", err);
     }
 }
+
+function updateLicenseReadonlyUI(data) {
+    if (!data) return;
+    const banner = document.getElementById('license-readonly-banner');
+    if (banner) {
+        banner.replaceChildren();
+        const cur = Number(data.current_users || 0).toLocaleString();
+        const lim = data.is_unlimited ? 'Unlimited' : Number(data.effective_limit || data.max_users || 200).toLocaleString();
+
+        if (data.readonly) {
+            banner.className = 'p-3.5 rounded-xl border bg-rose-950/70 border-rose-700/70 text-rose-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs';
+            const msgWrap = document.createElement('div');
+            msgWrap.className = 'flex items-center gap-2 font-medium';
+            const icon = document.createElement('i');
+            icon.className = 'fa-solid fa-lock text-rose-400';
+            const txt = document.createElement('span');
+            txt.textContent = `Add-on features are read-only (${cur} users / ${lim} licensed).`;
+            msgWrap.appendChild(icon);
+            msgWrap.appendChild(txt);
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.dataset.action = 'requestLicense';
+            btn.className = 'shrink-0 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition flex items-center gap-1.5';
+            const bIcon = document.createElement('i');
+            bIcon.className = 'fa-solid fa-envelope';
+            btn.appendChild(bIcon);
+            btn.appendChild(document.createTextNode(' Request License'));
+
+            banner.appendChild(msgWrap);
+            banner.appendChild(btn);
+        } else if (data.over_limit && data.grace_days_remaining !== null && data.grace_days_remaining !== undefined) {
+            banner.className = 'p-3.5 rounded-xl border bg-amber-950/70 border-amber-700/70 text-amber-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs';
+            const msgWrap = document.createElement('div');
+            msgWrap.className = 'flex items-center gap-2 font-medium';
+            const icon = document.createElement('i');
+            icon.className = 'fa-solid fa-triangle-exclamation text-amber-400';
+            const txt = document.createElement('span');
+            txt.textContent = `${cur} users exceed the ${lim}-user limit. Add-on features become read-only in ${data.grace_days_remaining} days.`;
+            msgWrap.appendChild(icon);
+            msgWrap.appendChild(txt);
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.dataset.action = 'requestLicense';
+            btn.className = 'shrink-0 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-semibold transition flex items-center gap-1.5';
+            const bIcon = document.createElement('i');
+            bIcon.className = 'fa-solid fa-envelope';
+            btn.appendChild(bIcon);
+            btn.appendChild(document.createTextNode(' Request License'));
+
+            banner.appendChild(msgWrap);
+            banner.appendChild(btn);
+        } else {
+            banner.className = 'hidden';
+        }
+    }
+
+    const addonSelectors = [
+        '#tab-radius',
+        '#tab-registrations',
+        '#modal-self-service-password-settings',
+        '#tab-azure',
+        '#tab-federation',
+        '#tab-sysvol'
+    ];
+    const writeKeywords = ['save', 'apply', 'approve', 'reject', 'delete', 'remove', 'add', 'create', 'repin', 'sync', 'reset', 'purge', 'enable', 'disable', 'test', 'disconnect', 'generate', 'submit'];
+    const readKeywords = ['refresh', 'reload', 'view', 'close', 'cancel', 'copy', 'export', 'download', 'tab'];
+
+    for (const sel of addonSelectors) {
+        const container = document.querySelector(sel);
+        if (!container) continue;
+        const btns = container.querySelectorAll('button');
+        btns.forEach((btn) => {
+            const label = (btn.innerText || '').toLowerCase();
+            const action = (btn.dataset.action || '').toLowerCase();
+            const isReadOnlySafe = readKeywords.some((k) => action.includes(k) || label.trim() === k || label.trim().startsWith('close'));
+            const isWrite = btn.type === 'submit' || writeKeywords.some((k) => action.includes(k) || label.includes(k));
+            if (!isWrite || isReadOnlySafe) return;
+
+            const existingLock = btn.querySelector('i[data-lic-lock="1"]');
+            if (data.readonly) {
+                btn.disabled = true;
+                btn.classList.add('opacity-50', 'cursor-not-allowed');
+                btn.title = 'Read-only mode: license user limit exceeded';
+                if (!existingLock) {
+                    const lock = document.createElement('i');
+                    lock.className = 'fa-solid fa-lock mr-1';
+                    lock.dataset.licLock = '1';
+                    btn.prepend(lock);
+                }
+            } else {
+                if (existingLock) {
+                    existingLock.remove();
+                    btn.disabled = false;
+                    btn.classList.remove('opacity-50', 'cursor-not-allowed');
+                    if (btn.title === 'Read-only mode: license user limit exceeded') btn.title = '';
+                }
+            }
+        });
+    }
+}
+window.updateLicenseReadonlyUI = updateLicenseReadonlyUI;
+
+function _buildLicenseRequestBody(status) {
+    const info = (status && status.request_info) || {};
+    const lines = [
+        `Hostname: ${info.hostname || 'unknown'}`,
+        `Product Version: ${info.product_version || 'unknown'}`,
+        `AD Realm: ${info.realm || 'UNCONFIGURED'}`,
+        `Domain SID: ${info.domain_sid || 'UNAVAILABLE'}`,
+        `Current Enabled Users: ${info.current_users ?? 0}`,
+        `Current License ID: ${info.license_id || 'COMMUNITY-TIER-200'}`,
+        `Current Tier: ${info.tier || 'Community Edition'}`,
+        `Current Max Users: ${info.max_users ?? 200}`,
+        `Current Expiry: ${info.expiry_date || 'PERPETUAL'}`,
+        `Generated At (UTC): ${info.generated_at || new Date().toISOString()}`,
+        '',
+        'Required users: ____',
+        'Organisation: ____',
+        'Contact name/phone: ____'
+    ];
+    return lines.join('\n');
+}
+
+async function requestLicense() {
+    let status = lastLicenseStatus;
+    try {
+        const res = await fetch(`${API_BASE}/license/status`, { headers: getAuthHeaders() });
+        if (res.ok) {
+            status = await res.json();
+            lastLicenseStatus = status;
+        }
+    } catch (e) {
+        // use cached status if available
+    }
+
+    if (typeof ensureTabLoaded === 'function') {
+        await ensureTabLoaded('license');
+    }
+
+    const modal = document.getElementById('lic-request-modal');
+    const pre = document.getElementById('lic-request-pre');
+    const salesEl = document.getElementById('lic-request-sales-email');
+    if (salesEl) salesEl.textContent = (status && status.sales_contact) || '';
+    if (pre) pre.textContent = _buildLicenseRequestBody(status);
+    if (modal) modal.classList.remove('hidden');
+}
+
+function closeLicenseRequestModal() {
+    const modal = document.getElementById('lic-request-modal');
+    if (modal) modal.classList.add('hidden');
+}
+
+function openLicenseRequestEmail() {
+    const status = lastLicenseStatus || {};
+    const info = status.request_info || {};
+    const to = status.sales_contact || '';
+    const subject = `ZclockID License Request – ${info.realm || 'UNCONFIGURED'} – ${info.current_users ?? 0} users`;
+    const body = _buildLicenseRequestBody(status);
+    const href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    const link = document.createElement('a');
+    link.href = href;
+    link.style.display = 'none';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+}
+
+async function copyLicenseRequest() {
+    const pre = document.getElementById('lic-request-pre');
+    const text = pre ? pre.textContent : _buildLicenseRequestBody(lastLicenseStatus);
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+        } else {
+            throw new Error('Clipboard API unavailable');
+        }
+        if (typeof showToast === 'function') showToast('License request details copied to clipboard.', 'success');
+    } catch (err) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+        if (typeof showToast === 'function') showToast('License request details copied to clipboard.', 'success');
+    }
+}
+
+window.requestLicense = requestLicense;
+window.closeLicenseRequestModal = closeLicenseRequestModal;
+window.openLicenseRequestEmail = openLicenseRequestEmail;
+window.copyLicenseRequest = copyLicenseRequest;
 
 function renderLicenseStatus(data) {
     if (!data) return;
@@ -135,23 +336,30 @@ function renderLicenseStatus(data) {
     const alertMsg = document.getElementById('lic-alert-message');
 
     if (alertBanner) {
-        if (data.over_limit) {
-            alertBanner.className = 'p-4 rounded-xl border bg-rose-950/60 border-rose-800 text-rose-200 flex items-start gap-3';
-            if (alertIcon) alertIcon.className = 'fa-solid fa-triangle-exclamation text-base mt-0.5 text-rose-400';
-            if (alertTitle) alertTitle.innerText = 'User Capacity Limit Exceeded';
-            if (alertMsg) alertMsg.innerText = `Current user count (${curCount}) exceeds subscribed capacity (${maxUsers}). Please upload a valid license certificate (zclockid.lic) under Security & Management > License to support additional users.`;
+        if (data.readonly) {
+            alertBanner.className = 'p-4 rounded-xl border bg-rose-950/60 border-rose-800 text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
+            if (alertIcon) alertIcon.className = 'fa-solid fa-lock text-base mt-0.5 text-rose-400';
+            if (alertTitle) alertTitle.innerText = 'Add-On Features Read-Only';
+            if (alertMsg) alertMsg.innerText = `Current enabled user count (${curCount}) exceeds subscribed capacity (${maxUsers}) and the grace period has expired. Please upload or request an enterprise license.`;
+            alertBanner.classList.remove('hidden');
+        } else if (data.over_limit) {
+            alertBanner.className = 'p-4 rounded-xl border bg-amber-950/60 border-amber-800 text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
+            if (alertIcon) alertIcon.className = 'fa-solid fa-triangle-exclamation text-base mt-0.5 text-amber-400';
+            if (alertTitle) alertTitle.innerText = 'User Capacity Limit Exceeded (Grace Period)';
+            const graceTxt = (data.grace_days_remaining !== null && data.grace_days_remaining !== undefined) ? ` Add-on features become read-only in ${data.grace_days_remaining} days.` : '';
+            if (alertMsg) alertMsg.innerText = `Current user count (${curCount}) exceeds subscribed capacity (${maxUsers}).${graceTxt}`;
             alertBanner.classList.remove('hidden');
         } else if (data.status === 'EXPIRED') {
-            alertBanner.className = 'p-4 rounded-xl border bg-amber-950/60 border-amber-800 text-amber-200 flex items-start gap-3';
+            alertBanner.className = 'p-4 rounded-xl border bg-amber-950/60 border-amber-800 text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
             if (alertIcon) alertIcon.className = 'fa-solid fa-clock text-base mt-0.5 text-amber-400';
             if (alertTitle) alertTitle.innerText = 'Enterprise License Expired';
             if (alertMsg) alertMsg.innerText = `Your subscription expired on ${data.expiry_date}. The appliance has reverted to Free Community mode (up to 200 users). Please upload an updated zclockid.lic file.`;
             alertBanner.classList.remove('hidden');
-        } else if (data.status === 'INVALID_SIGNATURE') {
-            alertBanner.className = 'p-4 rounded-xl border bg-rose-950/60 border-rose-800 text-rose-200 flex items-start gap-3';
+        } else if (data.status === 'INVALID_SIGNATURE' || data.status === 'INVALID_BINDING') {
+            alertBanner.className = 'p-4 rounded-xl border bg-rose-950/60 border-rose-800 text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
             if (alertIcon) alertIcon.className = 'fa-solid fa-shield-xmark text-base mt-0.5 text-rose-400';
-            if (alertTitle) alertTitle.innerText = 'Cryptographic Signature Verification Failed';
-            if (alertMsg) alertMsg.innerText = data.error_detail || 'The installed license file failed signature verification.';
+            if (alertTitle) alertTitle.innerText = data.status === 'INVALID_BINDING' ? 'Domain Binding Mismatch' : 'Cryptographic Signature Verification Failed';
+            if (alertMsg) alertMsg.innerText = data.error_detail || 'The installed license file failed verification.';
             alertBanner.classList.remove('hidden');
         } else {
             alertBanner.classList.add('hidden');

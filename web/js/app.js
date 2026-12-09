@@ -23,6 +23,7 @@
             fetchAuthStats24h();
             fetchDomainInfo();
             fetchRadiusBandwidth();
+            if (typeof fetchLicenseStatus === 'function') fetchLicenseStatus();
             setInterval(fetchSystemStatus, 5000);
             setInterval(fetchAuthStats24h, 30000);
 

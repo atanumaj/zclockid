@@ -1,0 +1,273 @@
+"""Single-source AD enabled-user counter with SQLite persistence and background refresh."""
+
+import logging
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Any, Dict, Optional
+
+from api.core.config import DB_PATH, SAMBA_LDB_PATH
+from api.core.licensing.constants import COUNT_REFRESH_SECONDS, FREE_TIER_MAX_USERS
+from api.core.licensing.verify import (
+    check_domain_binding,
+    get_license_file_path,
+    verify_license_text,
+)
+from api.db.connection import get_db
+from api.services.system_service import run_cmd
+
+logger = logging.getLogger("zclockid.licensing.counter")
+
+_EXCLUDED_SYSTEM_ACCOUNTS = {"administrator", "guest", "krbtgt"}
+_COUNT_FAIL_AUDIT_INTERVAL = 3600
+_last_count_fail_audit_ts = 0.0
+_worker_started = False
+_worker_lock = threading.Lock()
+
+
+def ensure_license_state_table(db_path=None) -> None:
+    """Creates license_state table if it does not exist."""
+    target_db = db_path or DB_PATH
+    with get_db(target_db) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS license_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                count INTEGER,
+                counted_at REAL,
+                last_error TEXT,
+                first_over_limit_at REAL
+            )
+            """
+        )
+        conn.commit()
+
+
+def _safe_audit(event_type: str, target: str, status: str, details: Dict[str, Any]) -> None:
+    try:
+        from api.services.audit_service import log_audit
+        log_audit(
+            event_type=event_type,
+            actor="system",
+            target=target,
+            status=status,
+            details=details,
+        )
+    except Exception:
+        pass
+
+
+def _get_effective_limit_from_disk() -> int:
+    """Determines the active user limit from the installed license without hitting LDB count."""
+    lic_path = get_license_file_path()
+    if not lic_path.exists():
+        return FREE_TIER_MAX_USERS
+    try:
+        raw = lic_path.read_text(encoding="utf-8").strip()
+    except Exception:
+        return FREE_TIER_MAX_USERS
+    if not raw:
+        return FREE_TIER_MAX_USERS
+
+    is_valid, payload, _ = verify_license_text(raw)
+    if not is_valid or not payload:
+        return FREE_TIER_MAX_USERS
+
+    bound_ok, _ = check_domain_binding(payload)
+    if not bound_ok:
+        return FREE_TIER_MAX_USERS
+
+    is_perpetual = payload.get("is_perpetual", False) or payload.get("expiry_date") == "PERPETUAL"
+    if not is_perpetual:
+        try:
+            exp_dt = datetime.strptime(payload.get("expiry_date", ""), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            if (exp_dt - datetime.now(timezone.utc)).total_seconds() < 0:
+                return FREE_TIER_MAX_USERS
+        except Exception:
+            return FREE_TIER_MAX_USERS
+
+    return int(payload.get("max_users", FREE_TIER_MAX_USERS))
+
+
+def _query_enabled_ad_users() -> int:
+    """Counts enabled human AD user accounts via ldbsearch (timeout 120s)."""
+    code, stdout, stderr = run_cmd(
+        [
+            "ldbsearch",
+            "-H",
+            str(SAMBA_LDB_PATH),
+            "(&(objectCategory=person)(objectClass=user)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))",
+            "sAMAccountName",
+        ],
+        timeout=120,
+    )
+    if code != 0:
+        raise RuntimeError(stderr.strip() or f"ldbsearch exited with code {code}")
+
+    count = 0
+    for line in stdout.splitlines():
+        s = line.strip()
+        if s.startswith("sAMAccountName:"):
+            acct = s.split(":", 1)[1].strip()
+            if not acct or acct.endswith("$"):
+                continue
+            if acct.lower() in _EXCLUDED_SYSTEM_ACCOUNTS:
+                continue
+            count += 1
+    return count
+
+
+def get_license_state(db_path=None) -> Dict[str, Any]:
+    """Returns the persisted license_state row from SQLite."""
+    target_db = db_path or DB_PATH
+    try:
+        ensure_license_state_table(target_db)
+        with get_db(target_db) as conn:
+            row = conn.execute(
+                "SELECT count, counted_at, last_error, first_over_limit_at FROM license_state WHERE id = 1"
+            ).fetchone()
+            if row:
+                return {
+                    "count": row["count"],
+                    "counted_at": row["counted_at"],
+                    "last_error": row["last_error"],
+                    "first_over_limit_at": row["first_over_limit_at"],
+                }
+    except Exception as e:
+        logger.warning("Failed to read license_state: %s", e)
+    return {
+        "count": None,
+        "counted_at": None,
+        "last_error": None,
+        "first_over_limit_at": None,
+    }
+
+
+def get_cached_user_count(db_path=None) -> Optional[int]:
+    """Returns the last successfully counted enabled AD user count, or None if never counted."""
+    state = get_license_state(db_path=db_path)
+    return state.get("count")
+
+
+def reconcile_over_limit_state(count: Optional[int], effective_limit: int, db_path=None) -> Optional[float]:
+    """Updates first_over_limit_at when count crosses effective_limit and emits audit events."""
+    if count is None:
+        return None
+    target_db = db_path or DB_PATH
+    ensure_license_state_table(target_db)
+    now = time.time()
+    state = get_license_state(target_db)
+    prev_first = state.get("first_over_limit_at")
+    is_over = effective_limit > 0 and count > effective_limit
+
+    if is_over and prev_first is None:
+        with get_db(target_db) as conn:
+            conn.execute(
+                """
+                INSERT INTO license_state (id, count, counted_at, last_error, first_over_limit_at)
+                VALUES (1, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET first_over_limit_at = excluded.first_over_limit_at
+                """,
+                (count, state.get("counted_at") or now, state.get("last_error"), now),
+            )
+            conn.commit()
+        _safe_audit(
+            "LICENSE_OVER_LIMIT",
+            "license",
+            "WARNING",
+            {"current_users": count, "effective_limit": effective_limit},
+        )
+        return now
+
+    if not is_over and prev_first is not None:
+        with get_db(target_db) as conn:
+            conn.execute("UPDATE license_state SET first_over_limit_at = NULL WHERE id = 1")
+            conn.commit()
+        _safe_audit(
+            "LICENSE_BACK_UNDER_LIMIT",
+            "license",
+            "SUCCESS",
+            {"current_users": count, "effective_limit": effective_limit},
+        )
+        return None
+
+    return prev_first
+
+
+def refresh_user_count(trigger: str = "background", db_path=None) -> Dict[str, Any]:
+    """Runs ldbsearch user count and persists results in SQLite license_state."""
+    global _last_count_fail_audit_ts
+    target_db = db_path or DB_PATH
+    ensure_license_state_table(target_db)
+    now = time.time()
+    prev_state = get_license_state(target_db)
+
+    try:
+        count = _query_enabled_ad_users()
+        with get_db(target_db) as conn:
+            conn.execute(
+                """
+                INSERT INTO license_state (id, count, counted_at, last_error, first_over_limit_at)
+                VALUES (1, ?, ?, NULL, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    count = excluded.count,
+                    counted_at = excluded.counted_at,
+                    last_error = NULL
+                """,
+                (count, now, prev_state.get("first_over_limit_at")),
+            )
+            conn.commit()
+        effective_limit = _get_effective_limit_from_disk()
+        reconcile_over_limit_state(count, effective_limit, db_path=target_db)
+        return get_license_state(target_db)
+    except Exception as exc:
+        err_msg = str(exc)
+        logger.warning("License user count failed (%s): %s", trigger, err_msg)
+        with get_db(target_db) as conn:
+            conn.execute(
+                """
+                INSERT INTO license_state (id, count, counted_at, last_error, first_over_limit_at)
+                VALUES (1, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET last_error = excluded.last_error
+                """,
+                (
+                    prev_state.get("count"),
+                    prev_state.get("counted_at"),
+                    err_msg,
+                    prev_state.get("first_over_limit_at"),
+                ),
+            )
+            conn.commit()
+        if (now - _last_count_fail_audit_ts) >= _COUNT_FAIL_AUDIT_INTERVAL:
+            _last_count_fail_audit_ts = now
+            _safe_audit(
+                "LICENSE_COUNT_FAILED",
+                "license",
+                "FAILURE",
+                {"trigger": trigger, "error": err_msg},
+            )
+        return get_license_state(target_db)
+
+
+def trigger_background_refresh(reason: str = "mutation") -> None:
+    """Fires a non-blocking daemon thread to refresh the cached user count."""
+    t = threading.Thread(target=refresh_user_count, kwargs={"trigger": reason}, daemon=True)
+    t.start()
+
+
+def _counter_loop() -> None:
+    refresh_user_count("startup")
+    while True:
+        time.sleep(COUNT_REFRESH_SECONDS)
+        refresh_user_count("periodic")
+
+
+def start_license_counter_worker() -> None:
+    """Starts the periodic license user counter background thread once."""
+    global _worker_started
+    with _worker_lock:
+        if _worker_started:
+            return
+        _worker_started = True
+        t = threading.Thread(target=_counter_loop, daemon=True)
+        t.start()

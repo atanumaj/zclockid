@@ -11,17 +11,17 @@ from typing import Optional, Dict, Any
 from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Depends, Response
 from pydantic import BaseModel
 
-from api.core.license import (
+from api.core.licensing import (
     get_license_status,
     install_license_file,
     remove_installed_license,
     get_license_file_path,
     verify_license_text,
-    FREE_TIER_MAX_USERS
+    trigger_background_refresh,
+    FREE_TIER_MAX_USERS,
 )
 from api.routers.auth import get_session_user, require_role
-from api.services.system_service import log_audit, run_cmd
-from api.core.config import SAMBA_LDB_PATH
+from api.services.system_service import log_audit
 
 logger = logging.getLogger(__name__)
 
@@ -36,33 +36,12 @@ def require_admin(user: dict = Depends(get_session_user)) -> dict:
 class LicenseUploadRequest(BaseModel):
     license_text: str
 
-def get_current_user_count() -> int:
-    """Calculates active Active Directory human users (excluding machine/computer accounts)."""
-    try:
-        code, stdout, _ = run_cmd([
-            "ldbsearch", "-H", str(SAMBA_LDB_PATH),
-            "(&(objectClass=user)(!(objectClass=computer)))", "sAMAccountName"
-        ], timeout=5)
-        if code != 0:
-            return 0
-        count = 0
-        for line in stdout.splitlines():
-            line_str = line.strip()
-            if line_str.startswith("sAMAccountName:") and not line_str.endswith("$"):
-                count += 1
-        return count
-    except Exception as e:
-        logger.warning(f"Error querying AD user count: {e}")
-        return 0
-
 @router.get("/status")
 def get_status():
     """
     Returns current appliance license status, user capacity, validity, and active tier.
     """
-    current_users = get_current_user_count()
-    status = get_license_status(current_users)
-    return status
+    return get_license_status()
 
 @router.post("/upload")
 async def upload_license(
@@ -103,11 +82,11 @@ async def upload_license(
         }
     )
 
-    current_users = get_current_user_count()
+    trigger_background_refresh("license_upload")
     return {
         "status": "success",
         "message": f"Enterprise license for '{payload.get('organization')}' installed successfully.",
-        "license": get_license_status(current_users)
+        "license": get_license_status()
     }
 
 @router.get("/download")
@@ -141,9 +120,9 @@ def remove_license(user: dict = Depends(require_admin)):
         details={"notice": "Reverted to Free Community Tier (up to 200 users)."}
     )
 
-    current_users = get_current_user_count()
+    trigger_background_refresh("license_remove")
     return {
         "status": "success",
         "message": "Enterprise license removed. Appliance reverted to Free Community Tier.",
-        "license": get_license_status(current_users)
+        "license": get_license_status()
     }

@@ -5,19 +5,19 @@ Codename: stable
 Architectures: amd64 all
 Components: main
 Description: Official Ubuntu APT Repository for ZclockID Active Directory & IAM appliance
-Date: Fri, 27 Nov 2026 09:57:26 UTC
+Date: Wed, 09 Dec 2026 07:31:37 UTC
 MD5Sum:
- acbbce85bb5db3ccbfebf523cc660f40 84613 main/binary-amd64/Packages
- d740e45082c71fe4fb78d5760d1def39 7793 main/binary-amd64/Packages.gz
- acbbce85bb5db3ccbfebf523cc660f40 84613 main/binary-all/Packages
- d740e45082c71fe4fb78d5760d1def39 7793 main/binary-all/Packages.gz
+ 866abae61d1e3f034021e7356bd4f78a 85895 main/binary-amd64/Packages
+ 265a60c83f625ad5f4633256e7cfde24 7904 main/binary-amd64/Packages.gz
+ 866abae61d1e3f034021e7356bd4f78a 85895 main/binary-all/Packages
+ 265a60c83f625ad5f4633256e7cfde24 7904 main/binary-all/Packages.gz
 SHA1:
- 044678f91df83dc3673de0ba92b7f916c70db01d 84613 main/binary-amd64/Packages
- 6a2cbe0ce813eaf228bb613df9edaa307b9e58c9 7793 main/binary-amd64/Packages.gz
- 044678f91df83dc3673de0ba92b7f916c70db01d 84613 main/binary-all/Packages
- 6a2cbe0ce813eaf228bb613df9edaa307b9e58c9 7793 main/binary-all/Packages.gz
+ 07e1163bf5bfba214b9eb0005b294755fe257383 85895 main/binary-amd64/Packages
+ 76521b6cfb786624ad0acdcdc7801d2183459414 7904 main/binary-amd64/Packages.gz
+ 07e1163bf5bfba214b9eb0005b294755fe257383 85895 main/binary-all/Packages
+ 76521b6cfb786624ad0acdcdc7801d2183459414 7904 main/binary-all/Packages.gz
 SHA256:
- ec15d724f2946fcc73ed08a001ea926c80249d9dc9a24486256aa9527ba2f82c 84613 main/binary-amd64/Packages
- e02be0918864a3b269c4199e74458f91827c482018787fe14026699415a1ef7e 7793 main/binary-amd64/Packages.gz
- ec15d724f2946fcc73ed08a001ea926c80249d9dc9a24486256aa9527ba2f82c 84613 main/binary-all/Packages
- e02be0918864a3b269c4199e74458f91827c482018787fe14026699415a1ef7e 7793 main/binary-all/Packages.gz
+ f86ab4b6790bdd65481c826fb8ba140a8c52b0b0cfa345984449f06e282c0d5b 85895 main/binary-amd64/Packages
+ ceff72daff402fd024373aeb4355a0a1a5ff40c6674420b54621431acb859837 7904 main/binary-amd64/Packages.gz
+ f86ab4b6790bdd65481c826fb8ba140a8c52b0b0cfa345984449f06e282c0d5b 85895 main/binary-all/Packages
+ ceff72daff402fd024373aeb4355a0a1a5ff40c6674420b54621431acb859837 7904 main/binary-all/Packages.gz

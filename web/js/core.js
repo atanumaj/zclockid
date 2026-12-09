@@ -71,6 +71,58 @@
         }
         window.showToast = showToast;
 
+        function showReadonlyToast(detail) {
+            const container = getOrCreateToastContainer();
+            const toast = document.createElement('div');
+            toast.className = 'pointer-events-auto transform transition-all duration-300 ease-out flex items-start gap-3 p-3.5 rounded-xl border shadow-2xl backdrop-blur-md text-xs bg-slate-900/95 text-rose-200 border-rose-500/40';
+            const icon = document.createElement('i');
+            icon.className = 'fa-solid fa-lock text-rose-400 text-sm mt-0.5 flex-shrink-0';
+            const body = document.createElement('div');
+            body.className = 'flex-1 space-y-2';
+            const msg = document.createElement('div');
+            msg.className = 'text-slate-200 leading-snug break-words';
+            msg.textContent = detail || 'Add-on features are in read-only mode.';
+            const reqBtn = document.createElement('button');
+            reqBtn.type = 'button';
+            reqBtn.dataset.action = 'requestLicense';
+            reqBtn.className = 'px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-[11px] font-semibold transition inline-flex items-center gap-1';
+            reqBtn.textContent = 'Request License';
+            reqBtn.addEventListener('click', () => toast.remove());
+            body.appendChild(msg);
+            body.appendChild(reqBtn);
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'text-slate-400 hover:text-white transition flex-shrink-0 ml-1';
+            const xIcon = document.createElement('i');
+            xIcon.className = 'fa-solid fa-xmark text-xs';
+            closeBtn.appendChild(xIcon);
+            closeBtn.addEventListener('click', () => toast.remove());
+            toast.appendChild(icon);
+            toast.appendChild(body);
+            toast.appendChild(closeBtn);
+            container.appendChild(toast);
+            setTimeout(() => toast.remove(), 8000);
+        }
+
+        if (typeof window.fetch === 'function' && !window.__zclockFetchWrapped) {
+            const _origFetch = window.fetch.bind(window);
+            window.fetch = async function (...args) {
+                const res = await _origFetch(...args);
+                if (res && res.status === 402) {
+                    try {
+                        const data = await res.clone().json();
+                        if (data && data.code === 'LICENSE_READONLY') {
+                            showReadonlyToast(data.detail);
+                        }
+                    } catch (e) {
+                        // ignore non-JSON 402
+                    }
+                }
+                return res;
+            };
+            window.__zclockFetchWrapped = true;
+        }
+
         function showConfirmDialog({ title = 'Confirm Action', message, confirmText = 'Confirm', confirmStyle = 'danger', confirmCb, cancelCb }) {
             let modal = document.getElementById('zclock-confirm-modal');
             if (!modal) {
@@ -942,6 +994,7 @@
             "closeIdentityModal",
             "closeInspectBackupModal",
             "closeLicenseModal",
+            "closeLicenseRequestModal",
             "closeLogModal",
             "closeMabModal",
             "closeMassDeleteReviewModal",
@@ -966,6 +1019,7 @@
             "copyBlueprintFile",
             "copyCsrText",
             "copyFedParam",
+            "copyLicenseRequest",
             "copyLiveLogs",
             "copyModalSecret",
             "copyPasswordResetLink",
@@ -1080,6 +1134,7 @@
             "openGroupModal",
             "openIdentityModal",
             "openLicenseModal",
+            "openLicenseRequestEmail",
             "openLogFromModal",
             "openLogViewer",
             "openMabModal",
@@ -1105,6 +1160,7 @@
             "renderGroupsTable",
             "renderUsersTable",
             "renewRadiusCert",
+            "requestLicense",
             "resetCustomPortalHtml",
             "resetDefaultRegistrationDepartments",
             "resetFirewallTemplate",
