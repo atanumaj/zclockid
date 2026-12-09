@@ -141,8 +141,10 @@ def test_setup_status_and_provision_fresh_vs_locked(tmp_path, monkeypatch):
     assert st_fresh.status_code == 200
     assert st_fresh.json()["is_configured"] is False
 
-    # Fresh install: setup/provision proceeds past lock check (e.g. fails on password complexity or mock, NOT 403)
-    with patch("api.routers.auth.get_setup_status", return_value={"is_configured": False, "setup_lock": False}):
+    # Fresh install: setup/provision succeeds with 200 when provisioning commands are mocked
+    with patch("api.routers.auth.get_setup_status", return_value={"is_configured": False, "setup_lock": False}), \
+         patch("api.routers.auth.run_cmd", return_value=(0, "Provisioned OK", "")), \
+         patch("api.routers.auth.samdb_setpassword", return_value=None):
         res_prov = client.post("/api/v1/setup/provision", json={
             "admin_username": "admin",
             "admin_password": "<choose-a-strong-password>",
@@ -150,7 +152,7 @@ def test_setup_status_and_provision_fresh_vs_locked(tmp_path, monkeypatch):
             "domain_netbios": "CORP",
             "ad_admin_password": "<choose-a-strong-password>",
         })
-        assert res_prov.status_code != 403
+        assert res_prov.status_code == 200, f"Expected 200, got {res_prov.status_code}: {res_prov.text}"
 
     # Locked: setup/provision -> 403
     (tmp_path / "setup.lock").write_text("PROVISIONED=1\n", encoding="utf-8")

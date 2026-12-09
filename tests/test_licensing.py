@@ -471,7 +471,7 @@ def test_f8_get_ad_realm_and_request_info_without_mocking_import(lic_env, tmp_pa
     assert info["realm"] != "UNCONFIGURED"
 
 
-def test_f9_license_replication_pdc_to_bdc_and_wrong_domain_rejected(lic_env, monkeypatch):
+def test_f9_license_replication_pdc_to_bdc_and_wrong_domain_rejected(lic_env, tmp_path, monkeypatch):
     import api.core.licensing.replication as lic_rep
     import api.routers.license as lic_router
     import api.routers.sysvol as sysvol_router
@@ -480,6 +480,8 @@ def test_f9_license_replication_pdc_to_bdc_and_wrong_domain_rejected(lic_env, mo
     monkeypatch.setattr(lic_verify, "_domain_sid_cached_at", 0.0)
     monkeypatch.setattr(lic_verify, "DB_PATH", lic_env["db"])
     monkeypatch.setattr(lic_verify, "_query_local_domain_sid_ldb", lambda: "S-1-5-21-111-222-333")
+    monkeypatch.setattr(lic_rep, "_SYSVOL_CERTS_DIR", tmp_path)
+    (tmp_path / "partner_127.0.0.1.crt").write_text("DUMMY-CERT", encoding="utf-8")
     _set_cached_count(lic_env["db"], 50)
 
     partner_list = [{
@@ -491,7 +493,6 @@ def test_f9_license_replication_pdc_to_bdc_and_wrong_domain_rejected(lic_env, mo
     }]
     monkeypatch.setattr(lic_router, "_load_partners_list", lambda: partner_list)
     monkeypatch.setattr(sysvol_router, "_load_partners_list", lambda: partner_list)
-    monkeypatch.setattr(lic_rep, "verify_partner_tls", lambda ip, port, fp: (True, None, None))
 
     forwarded_calls = []
 
@@ -499,12 +500,13 @@ def test_f9_license_replication_pdc_to_bdc_and_wrong_domain_rejected(lic_env, mo
         def __init__(self, status_code):
             self.status_code = status_code
 
-    def _fake_post(url, json=None, headers=None, verify=False, timeout=5):
+    def _fake_post(self, url, json=None, headers=None, verify=None, timeout=5):
+        assert verify == str(tmp_path / "partner_127.0.0.1.crt")
         forwarded_calls.append((url, json, headers))
         r = lic_env["client"].post("/api/v1/license/sync", json=json, headers=headers)
         return _FakeResp(r.status_code)
 
-    monkeypatch.setattr(lic_rep.requests, "post", _fake_post)
+    monkeypatch.setattr(lic_rep.requests.Session, "post", _fake_post)
 
     lic_good = _make_signed_license(
         lic_env["priv"],
@@ -553,15 +555,30 @@ def test_f9_license_replication_pdc_to_bdc_and_wrong_domain_rejected(lic_env, mo
     assert st_after["license_id"] == "LIC-DOMAIN-1"
 
 
-def test_n1_mismatched_or_missing_fingerprint_refuses_without_sending_request(monkeypatch):
+def test_n1_mismatched_or_missing_fingerprint_refuses_without_sending_request(tmp_path, monkeypatch):
+    import urllib3.exceptions
     import api.core.licensing.replication as lic_rep
 
-    sent = []
-    monkeypatch.setattr(lic_rep.requests, "post", lambda *a, **kw: sent.append(a))
-    monkeypatch.setattr(lic_rep.ssl, "get_server_certificate", lambda addr, timeout=5: "unused")
-    monkeypatch.setattr(lic_rep.ssl, "PEM_cert_to_DER_cert", lambda pem: b"fake-cert-bytes")
+    monkeypatch.setattr(lic_rep, "_SYSVOL_CERTS_DIR", tmp_path)
+    (tmp_path / "partner_10.0.0.2.crt").write_text("DUMMY-CERT", encoding="utf-8")
 
-    # Mismatched fingerprint -> no request sent, ok=False
+    # Missing fingerprint -> no request sent, ok=False
+    sent = []
+    monkeypatch.setattr(lic_rep.requests.Session, "post", lambda *a, **kw: sent.append(a))
+    res_missing = lic_rep.push_license_to_partners(
+        "install",
+        license_text="dummy",
+        partners=[{"ip_address": "10.0.0.2", "shared_secret": "sec"}],
+    )
+    assert len(sent) == 0
+    assert res_missing[0]["ok"] is False
+
+    # Mismatched fingerprint on single-connection assert_fingerprint -> SSLError / ok=False
+    def _raise_fp_mismatch(self, url, **kw):
+        assert self.adapters["https://"].fingerprint_hex == "00" * 32
+        raise urllib3.exceptions.SSLError("Fingerprint did not match")
+
+    monkeypatch.setattr(lic_rep.requests.Session, "post", _raise_fp_mismatch)
     res_mismatch = lic_rep.push_license_to_partners(
         "install",
         license_text="dummy",
@@ -571,17 +588,28 @@ def test_n1_mismatched_or_missing_fingerprint_refuses_without_sending_request(mo
             "cert_fingerprint": "00" * 32,
         }],
     )
-    assert len(sent) == 0
     assert res_mismatch[0]["ok"] is False
 
-    # Missing fingerprint -> no request sent, ok=False
-    res_missing = lic_rep.push_license_to_partners(
+
+def test_n1b_missing_partner_crt_refuses_without_request(tmp_path, monkeypatch):
+    import api.core.licensing.replication as lic_rep
+
+    monkeypatch.setattr(lic_rep, "_SYSVOL_CERTS_DIR", tmp_path)
+    sent = []
+    monkeypatch.setattr(lic_rep.requests.Session, "post", lambda *a, **kw: sent.append(a))
+
+    res = lic_rep.push_license_to_partners(
         "install",
         license_text="dummy",
-        partners=[{"ip_address": "10.0.0.2", "shared_secret": "sec"}],
+        partners=[{
+            "ip_address": "10.0.0.99",
+            "shared_secret": "sec",
+            "cert_fingerprint": "aa" * 32,
+        }],
     )
     assert len(sent) == 0
-    assert res_missing[0]["ok"] is False
+    assert res[0]["ok"] is False
+    assert "Missing partner certificate" in res[0]["error"]
 
 
 def test_n2_audit_csv_export_returns_200_and_header(lic_env, monkeypatch):
@@ -593,13 +621,15 @@ def test_n2_audit_csv_export_returns_200_and_header(lic_env, monkeypatch):
     assert "ID,Timestamp,Event Type,Actor,Target,Status,Details" in res.text
 
 
-def test_n3_license_removal_replicates_to_all_partners(lic_env, monkeypatch):
+def test_n3_license_removal_replicates_to_all_partners(lic_env, tmp_path, monkeypatch):
     import api.core.licensing.replication as lic_rep
     import api.routers.license as lic_router
     import api.routers.sysvol as sysvol_router
 
     lic_env["lic_file"].parent.mkdir(parents=True, exist_ok=True)
     lic_env["lic_file"].write_text("dummy", encoding="utf-8")
+    monkeypatch.setattr(lic_rep, "_SYSVOL_CERTS_DIR", tmp_path)
+    (tmp_path / "partner_127.0.0.1.crt").write_text("DUMMY-CERT", encoding="utf-8")
 
     partner_list = [{
         "ip_address": "127.0.0.1",
@@ -609,7 +639,6 @@ def test_n3_license_removal_replicates_to_all_partners(lic_env, monkeypatch):
     }]
     monkeypatch.setattr(lic_router, "_load_partners_list", lambda: partner_list)
     monkeypatch.setattr(sysvol_router, "_load_partners_list", lambda: partner_list)
-    monkeypatch.setattr(lic_rep, "verify_partner_tls", lambda ip, port, fp: (True, None, None))
 
     deleted_urls = []
 
@@ -617,12 +646,12 @@ def test_n3_license_removal_replicates_to_all_partners(lic_env, monkeypatch):
         def __init__(self, status_code):
             self.status_code = status_code
 
-    def _fake_delete(url, headers=None, verify=False, timeout=5):
+    def _fake_delete(self, url, headers=None, verify=None, timeout=5):
         deleted_urls.append(url)
         r = lic_env["client"].delete("/api/v1/license/sync", headers=headers)
         return _FakeResp(r.status_code)
 
-    monkeypatch.setattr(lic_rep.requests, "delete", _fake_delete)
+    monkeypatch.setattr(lic_rep.requests.Session, "delete", _fake_delete)
 
     res = lic_env["client"].delete("/api/v1/license/remove", headers=lic_env["admin_headers"])
     assert res.status_code == 200
@@ -630,8 +659,12 @@ def test_n3_license_removal_replicates_to_all_partners(lic_env, monkeypatch):
     assert res.json()["replication"][0]["ok"] is True
 
 
-def test_n4_reconcile_pushes_to_free_tier_and_never_overwrites_newer_or_higher(lic_env, monkeypatch):
+def test_n4_reconcile_pushes_to_free_tier_and_never_overwrites_newer_or_higher(lic_env, tmp_path, monkeypatch):
     import api.core.licensing.replication as lic_rep
+
+    monkeypatch.setattr(lic_rep, "_SYSVOL_CERTS_DIR", tmp_path)
+    for ip in ("10.0.0.10", "10.0.0.11", "10.0.0.12"):
+        (tmp_path / f"partner_{ip}.crt").write_text("DUMMY-CERT", encoding="utf-8")
 
     lic_local = _make_signed_license(
         lic_env["priv"],
@@ -647,7 +680,6 @@ def test_n4_reconcile_pushes_to_free_tier_and_never_overwrites_newer_or_higher(l
     ok, _, err = lic_pkg.install_license_file(lic_local)
     assert ok, err
 
-    monkeypatch.setattr(lic_rep, "verify_partner_tls", lambda ip, port, fp: (True, None, None))
     pushed_to = []
 
     class _FakeResp:
@@ -664,17 +696,17 @@ def test_n4_reconcile_pushes_to_free_tier_and_never_overwrites_newer_or_higher(l
         "10.0.0.12": {"status": "ACTIVE", "is_licensed": True, "issued_date": "2026-12-01", "max_users": 1000},
     }
 
-    def _fake_get(url, headers=None, verify=False, timeout=5):
+    def _fake_get(self, url, headers=None, verify=None, timeout=5):
         ip = url.split("//")[1].split(":")[0]
         return _FakeResp(200, partner_states[ip])
 
-    def _fake_post(url, json=None, headers=None, verify=False, timeout=5):
+    def _fake_post(self, url, json=None, headers=None, verify=None, timeout=5):
         ip = url.split("//")[1].split(":")[0]
         pushed_to.append(ip)
         return _FakeResp(200)
 
-    monkeypatch.setattr(lic_rep.requests, "get", _fake_get)
-    monkeypatch.setattr(lic_rep.requests, "post", _fake_post)
+    monkeypatch.setattr(lic_rep.requests.Session, "get", _fake_get)
+    monkeypatch.setattr(lic_rep.requests.Session, "post", _fake_post)
 
     partners = [
         {"ip_address": "10.0.0.10", "shared_secret": "s1", "cert_fingerprint": "aa" * 32},

@@ -94,6 +94,7 @@ def main():
     tested_tabs = []
     tested_modals = []
     tested_portals = []
+    skipped_portals = []
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -186,24 +187,52 @@ def main():
             check_in_page_violations(p, "Login Page Submit")
         test_page_isolated("/login.html", run_login, "Login (/login.html)")
 
-        # B. Self-Registration Portal
+        # B. Self-Registration Portal (route-mocked to avoid creating real users/OTPs)
         print("\nTesting Self-Registration Portal (/register.html)...")
+        def setup_register_routes(p):
+            p.route(
+                "**/api/v1/public/register/**",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body='{"status":"success","otp_required":false,"message":"Mocked registration"}'
+                )
+            )
+            p.route(
+                "**/api/v1/self-registration/**",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body='{"status":"success","otp_required":false,"message":"Mocked registration"}'
+                )
+            )
+
         def run_register(p):
-            print("  -> Submitting Self-Registration details form...")
+            print("  -> Submitting Self-Registration details form (mocked)...")
             p.fill("#given_name", "Test")
             p.fill("#surname", "User")
             p.fill("#username", "testuser_smoke")
-            p.fill("#mobile", "+919999988888")
+            p.fill("#mobile", "+15550000100")
             p.fill("#email", "testuser_smoke@corp.example.com")
             p.fill("#password", "P@ssw0rd2026!")
             p.fill("#confirm_password", "P@ssw0rd2026!")
             p.click("#submit-btn")
             p.wait_for_timeout(1000)
             check_in_page_violations(p, "Register Page Submit")
-        test_page_isolated("/register.html", run_register, "Self-Registration (/register.html)")
+        test_page_isolated("/register.html", run_register, "Self-Registration (/register.html)", setup_routes=setup_register_routes)
 
-        # C. Password Reset Portal
+        # C. Password Reset Portal (route-mocked OTP requests)
         print("\nTesting Self-Service Password Reset Portal (/password-reset.html)...")
+        def setup_pwd_reset_routes(p):
+            p.route(
+                "**/api/v1/self-service/password/request-otp",
+                lambda route: route.fulfill(
+                    status=200,
+                    content_type="application/json",
+                    body='{"status":"success","reset_token":"mock-reset-token","message":"Mocked OTP sent"}'
+                )
+            )
+
         def run_pwd_reset(p):
             print("  -> Submitting Current Password Change form...")
             p.fill("#old-username", "testuser_smoke")
@@ -214,7 +243,7 @@ def main():
             p.wait_for_timeout(1000)
             check_in_page_violations(p, "Password Reset Current Password Submit")
 
-            print("  -> Submitting Email OTP Request...")
+            print("  -> Submitting Email OTP Request (mocked)...")
             p.evaluate("switchMethodTab('email')")
             p.wait_for_timeout(400)
             p.fill("#otp-username", "testuser_smoke")
@@ -222,14 +251,14 @@ def main():
             p.wait_for_timeout(1000)
             check_in_page_violations(p, "Password Reset Email OTP Submit")
 
-            print("  -> Submitting SMS OTP Request...")
+            print("  -> Submitting SMS OTP Request (mocked)...")
             p.evaluate("switchMethodTab('sms')")
             p.wait_for_timeout(400)
             p.fill("#otp-username", "testuser_smoke")
             p.click("#btn-request-otp")
             p.wait_for_timeout(1000)
             check_in_page_violations(p, "Password Reset SMS OTP Submit")
-        test_page_isolated("/password-reset.html", run_pwd_reset, "Password Reset (/password-reset.html)")
+        test_page_isolated("/password-reset.html", run_pwd_reset, "Password Reset (/password-reset.html)", setup_routes=setup_pwd_reset_routes)
 
         # D. Initial Setup Wizard (Disposable State)
         print("\nTesting Initial Setup Wizard (/setup.html in disposable state)...")
@@ -410,6 +439,10 @@ def main():
     print(f"  Standalone Portals Tested:  {len(tested_portals)} / 5")
     for p_name in tested_portals:
         print(f"    [PASS] {p_name}")
+    if skipped_portals:
+        print(f"  Skipped Portals:            {len(skipped_portals)}")
+        for sp in skipped_portals:
+            print(f"    [SKIP] {sp}")
 
     print(f"\n  Web Console Tabs Tested:   {len(tested_tabs)} / 19")
     for t_name in tested_tabs:
