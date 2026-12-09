@@ -2409,3 +2409,33 @@
         </div>
     </div>
 
+    <!-- Request License Modal -->
+    <div id="lic-request-modal" class="fixed inset-0 bg-black/80 flex items-center justify-center p-4 z-50 hidden backdrop-blur-sm">
+        <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+            <div class="p-4 border-b border-slate-800 flex justify-between items-center bg-slate-950/60 shrink-0">
+                <div class="flex items-center gap-2">
+                    <i class="fa-solid fa-envelope text-emerald-400"></i>
+                    <h3 class="text-sm font-bold text-white">Request Enterprise License</h3>
+                </div>
+                <button data-action="closeLicenseRequestModal" class="text-slate-400 hover:text-white text-sm"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <div class="p-5 flex-1 overflow-y-auto custom-scroll space-y-4 text-xs">
+                <p class="text-slate-300">
+                    Send the appliance details below to <span id="lic-request-sales-email" class="font-mono text-emerald-300"></span> or copy them if this workstation has no mail client configured.
+                </p>
+                <pre id="lic-request-pre" class="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-[11px] font-mono text-cyan-300 whitespace-pre-wrap select-all"></pre>
+                <div class="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-800">
+                    <button type="button" data-action="openLicenseRequestEmail" class="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg font-semibold transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-paper-plane"></i> Open Email
+                    </button>
+                    <button type="button" data-action="copyLicenseRequest" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg font-semibold transition flex items-center gap-1.5">
+                        <i class="fa-solid fa-copy"></i> Copy Details
+                    </button>
+                    <button type="button" data-action="closeLicenseRequestModal" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg font-semibold transition">
+                        Close
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+

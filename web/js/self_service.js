@@ -109,8 +109,9 @@ function populateRegMonths(records) {
 
 // Override / Enhance fetchRegistrations to support client-side filtering, search, and pagination
 async function fetchRegistrations(filter = 'all') {
-    currentRegFilter = filter;
-    regCurrentFilter = filter;
+    const cleanFilter = (typeof filter === 'string') ? filter : 'all';
+    currentRegFilter = cleanFilter;
+    regCurrentFilter = cleanFilter;
 
     const tbody = document.getElementById('registrations-table-body');
     try {

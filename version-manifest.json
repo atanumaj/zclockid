@@ -1,12 +1,12 @@
 {
-  "version": "1.6.4",
-  "name": "ZclockID Enterprise v1.6.4",
+  "version": "1.6.5",
+  "name": "ZclockID Enterprise v1.6.5",
   "channel": "stable",
   "release_type": "patch",
-  "published_at": "2026-12-09T17:55:00Z",
-  "summary": "Release v1.6.4: Single-connection pinned TLS for license replication (N1b), CSP smoke test route-mocking (F11), and strict fresh-provision test (M1b).",
-  "notes": "### What's Changed in v1.6.4:\n* **Single-Connection Pinned TLS (N1b):** `api/core/licensing/replication.py` now requires `partner_<ip>.crt` (refusing if missing, no `verify=False` fallback) and pins `cert_fingerprint` on the single TLS socket via `urllib3` `assert_fingerprint`.\n* **CSP Smoke Test Isolation (F11):** `tests/csp_smoke.py` now route-mocks `/api/v1/public/register/**`, `/api/v1/self-registration/**`, and `/api/v1/self-service/password/request-otp`, uses reserved test number `+15550000100`, and prints skipped portals.\n* **Provisioning Test Hardening (M1b):** `tests/test_auth_coverage.py` mocks provisioning commands and asserts `200` on fresh-install `/api/v1/setup/provision`.",
-  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.6.4_all.deb",
-  "package_name": "zclockid_1.6.4_all.deb",
+  "published_at": "2026-12-09T18:10:00Z",
+  "summary": "Release v1.6.5: Fixed sidebar Security & Management collapse toggle (U1) and made Request License modal & toast clickable from all console tabs (U2).",
+  "notes": "### What's Changed in v1.6.5:\n* **Sidebar Collapse & Delegated Action Parameter Audit (U1):** Guarded `toggleSecurityNavGroup()` (and `openFirewallRuleModal`, `renderFirewallRules`, `fetchRegistrations`) against receiving the clicked DOM element as an optional parameter from `invokeAllowlistedAction()`.\n* **Global Request License Modal & Toast Positioning (U2):** Moved `#lic-request-modal` into `web/views/modals.html` (plus `document.body` fallback in `requestLicense()`) so it opens from any console tab, and added `#zclock-toast-container` positioning/`pointer-events: auto` in `web/css/app.css`.",
+  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.6.5_all.deb",
+  "package_name": "zclockid_1.6.5_all.deb",
   "min_version_required": "1.0.0"
 }

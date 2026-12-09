@@ -453,6 +453,16 @@
             font-weight: 600 !important;
         }
 
+        /* Toast Container Positioning */
+        #zclock-toast-container {
+            bottom: 1.25rem;
+            right: 1.25rem;
+            z-index: 9999;
+        }
+        #zclock-toast-container > div {
+            pointer-events: auto;
+        }
+
         /* Modal Overlays & Dialogs */
         .fixed.inset-0 > div {
             max-height: calc(100vh - 2rem);

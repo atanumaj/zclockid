@@ -160,6 +160,9 @@ async function requestLicense() {
     }
 
     const modal = document.getElementById('lic-request-modal');
+    if (modal && modal.parentElement !== document.body) {
+        document.body.appendChild(modal);
+    }
     const pre = document.getElementById('lic-request-pre');
     const salesEl = document.getElementById('lic-request-sales-email');
     if (salesEl) salesEl.textContent = (status && status.sales_contact) || '';

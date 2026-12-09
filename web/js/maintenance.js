@@ -551,7 +551,9 @@
         }
 
         async function fetchRegistrations(filter = 'all') {
-            currentRegFilter = filter;
+            const cleanFilter = (typeof filter === 'string') ? filter : 'all';
+            filter = cleanFilter;
+            currentRegFilter = cleanFilter;
             ['all', 'PENDING_APPROVAL', 'PENDING_OTP', 'VERIFIED_AUTO_PROVISIONED', 'APPROVED'].forEach(f => {
                 const b = document.getElementById(`reg-filter-${f}`);
                 if (b) {

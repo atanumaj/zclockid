@@ -704,6 +704,8 @@
         }
 
         function renderFirewallRules(query = '') {
+            const safeQuery = (typeof query === 'string') ? query : '';
+            query = safeQuery;
             const tbody = document.getElementById('fw-rules-body');
             if (!tbody) return;
 
@@ -825,6 +827,8 @@
         }
 
         function openFirewallRuleModal(ruleId = null) {
+            const resolvedRuleId = (typeof ruleId === 'number' || (typeof ruleId === 'string' && ruleId.trim() !== '')) ? ruleId : null;
+            ruleId = resolvedRuleId;
             const modal = document.getElementById('modal-firewall-rule');
             const title = document.getElementById('fw-modal-title');
             const editId = document.getElementById('fw-rule-edit-id');

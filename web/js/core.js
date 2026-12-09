@@ -17,7 +17,7 @@
             if (!container) {
                 container = document.createElement('div');
                 container.id = 'zclock-toast-container';
-                container.className = 'fixed bottom-5 right-5 z-[9999] flex flex-col gap-2.5 pointer-events-none max-w-sm w-full px-4';
+                container.className = 'fixed bottom-5 right-5 z-50 flex flex-col gap-2.5 pointer-events-none max-w-sm w-full px-4';
                 document.body.appendChild(container);
             }
             return container;
@@ -344,7 +344,8 @@
             const chevron = document.getElementById('nav-group-security-chevron');
             if (!container) return;
 
-            const shouldOpen = (forceOpen !== null) ? forceOpen : container.classList.contains('hidden');
+            const force = (typeof forceOpen === 'boolean') ? forceOpen : null;
+            const shouldOpen = (force !== null) ? force : container.classList.contains('hidden');
             if (shouldOpen) {
                 container.classList.remove('hidden');
                 if (chevron) {
