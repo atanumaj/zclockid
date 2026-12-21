@@ -8,36 +8,36 @@ Codename: stable
 Architectures: amd64 all
 Components: main
 Description: Official Ubuntu APT Repository for ZclockID Active Directory & IAM appliance
-Date: Wed, 09 Dec 2026 18:05:26 UTC
+Date: Mon, 21 Dec 2026 06:26:43 UTC
 MD5Sum:
- 68f6a97cd5a8486557cd1a706ce8d92f 92305 main/binary-amd64/Packages
- 4dc1a6428ce0e8d3addb14ea5b13000c 8427 main/binary-amd64/Packages.gz
- 68f6a97cd5a8486557cd1a706ce8d92f 92305 main/binary-all/Packages
- 4dc1a6428ce0e8d3addb14ea5b13000c 8427 main/binary-all/Packages.gz
+ 8c8cfc95b3d6586c1ae5996a01cf4cba 6410 main/binary-amd64/Packages
+ ccffbce1284eb30822255e52e0200a7e 1278 main/binary-amd64/Packages.gz
+ 8c8cfc95b3d6586c1ae5996a01cf4cba 6410 main/binary-all/Packages
+ ccffbce1284eb30822255e52e0200a7e 1278 main/binary-all/Packages.gz
 SHA1:
- 5b056b02b38211d347a8627e218c4f142ab555e4 92305 main/binary-amd64/Packages
- 6614e850757792ec30bfbbe1eef564d6ce2c3a20 8427 main/binary-amd64/Packages.gz
- 5b056b02b38211d347a8627e218c4f142ab555e4 92305 main/binary-all/Packages
- 6614e850757792ec30bfbbe1eef564d6ce2c3a20 8427 main/binary-all/Packages.gz
+ 252dfa42c6177a6eaedd8e68436a0f05c03754ad 6410 main/binary-amd64/Packages
+ 4022b160127a406bf559294d34140034d0b21dda 1278 main/binary-amd64/Packages.gz
+ 252dfa42c6177a6eaedd8e68436a0f05c03754ad 6410 main/binary-all/Packages
+ 4022b160127a406bf559294d34140034d0b21dda 1278 main/binary-all/Packages.gz
 SHA256:
- b8cf883c12e30f3d21ac935d804999a82f2b0e00c91c37442e87b2c2ffb60d81 92305 main/binary-amd64/Packages
- ba0d167638902ba9de03b560650a2bf16d4b0bd224ab258344ecab38240b9105 8427 main/binary-amd64/Packages.gz
- b8cf883c12e30f3d21ac935d804999a82f2b0e00c91c37442e87b2c2ffb60d81 92305 main/binary-all/Packages
- ba0d167638902ba9de03b560650a2bf16d4b0bd224ab258344ecab38240b9105 8427 main/binary-all/Packages.gz
+ 131596e29cfeccb003baa6f9fcf328bd7d1f0a568d9088da521e9473b96de65c 6410 main/binary-amd64/Packages
+ 792b744d3e5b7cfcb638139f0c0a983ec0f1b8be1adb0b41c308949a4a3e170e 1278 main/binary-amd64/Packages.gz
+ 131596e29cfeccb003baa6f9fcf328bd7d1f0a568d9088da521e9473b96de65c 6410 main/binary-all/Packages
+ 792b744d3e5b7cfcb638139f0c0a983ec0f1b8be1adb0b41c308949a4a3e170e 1278 main/binary-all/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iQJPBAEBCAA5FiEEMpfTscaMhgGUF/DvT0QsNqOTdCkFAmsZmGYbFIAAAAAABAAO
-bWFudTIsMi41KzEuMTIsMCwzAAoJEE9ELDajk3Qp0jMQAL1vjrJFUv2wBtg2hTBH
-5trgwXC5OaVbDtAynx3kqWfXqG2yFFCpkzO/cCuxnKgiv3p/LfySLIzwzfgNF4i1
-oK4eeB/mJ8DlWmwFG2DZBT2GakzYI2em+KL5IvwmpRXIsXWtzLokmLUp3GFbDADo
-SrSLSlggBMP1wDnh283I5/dQohfdWf8d3MYm2J55w36Jzv9IDWV10AVkjVZcREpZ
-5F3S7Tie96ucZ/LNzCi1AwZsSK6SvKTX2TRcl29wqvckcK0hLq0AN2xNVfmwB5D/
-NGURRyk333AgyQzlVtxSiE0JGJ66ufPvw7QLVBi+b7GB16gZzwRe0sAkShoGT9MY
-x8XnrXK4Qc1SYDmSh0LNtF8mJvcRh6k6wJSQWKJZ7eBDDdVb3XaherSnMmoAODmj
-j6C9offXBOItTnKwBQJGN0VBfdqQgQY9tg6n5YCmuhteFB9N7X072nha5Cw4Zn+L
-1Da4Yq/Deq9AXehdw9C7E2vWJvaMcL0cKo5tLUmWfM1O2LBrOOn2eDIm7s+m7X9Y
-nMVgZm4HooVGI4WauWRZCgQMAR6R8qIx2ZHSiwBQLXchbUkQ66hdymWKJH6TttSq
-yRiNOyq6qwAaUMEMxKhY4KLvXTwMHs6DJwmjJf+dJ1kMY/vVoLkDWWDiK26giahI
-dL07oV0/pHP+C5IJEtbvXed+
-=y6Qf
+iQJPBAEBCAA5FiEEMpfTscaMhgGUF/DvT0QsNqOTdCkFAmsoxqMbFIAAAAAABAAO
+bWFudTIsMi41KzEuMTIsMCwzAAoJEE9ELDajk3QpYOsQAIZH91H8fJFshIob7VtW
+LnwojhlSLP+y1eTz1Fna69RzWk8XDyh6NXp3+PeGJeCK2e+govk2MF47KY/hruOh
+ALxo+ag+1Y6eNY8iweDhcA3yihN+UMG4xaloJMZcY/6FMwnPOYBk1TJc0fvJgHDQ
+7bH1/CShcVVpx6pd+Ev89d9OmdRNpxAxURu/CFdVAz7IQViiOjrMgBi1gx/Q2Z09
+ylM14ZcwXAamhxu8y+3BXUAncKnDZODmbntbrXuPe5BNh8vICRpoHRz0pkuky/z9
+zuuzQL+OewZUAFk9XCX3fSO0GLtRKz7GsKtoo/ORqJhqBpCbrWLwjJAn/9xwWkVa
+I20mmasyzhSfg3UgWpaSMppSif+5w4M7GktosANYtSoiUx1F0qqsTT2u1JVYRT3a
+wecRswlxG3aGGf/Kz21JQ2ry1abQTnvBCO3VzFqnW3od9O0ViI/1UkGWY4c5kfRf
+TsIUEl9AkfKgbOdlWdpigdYJWyqhduWAgBhdgCQ6Gebaxi9m1TGlUFzQ864uBqoq
+vX1ZMF30mT7lEYjThebnH/+bP4Yct2KphfViVL2LKZ96nQSPOJBNmAu2GbunT2jD
+8yEKyLbnHa0O+j2W5/V9bzcM7ND6/5o5iwoUWV3ynmBllbiZDgNpoebJwbeWIU9P
+CdP/IbeJCz7T3qTfkh19ViUM
+=GaO4
 -----END PGP SIGNATURE-----
