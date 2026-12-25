@@ -37,3 +37,31 @@ class ActiveCertDetailsResponse(BaseModel):
     is_self_signed: bool
     status: str  # VALID, EXPIRING_SOON, EXPIRED
 
+
+class LdapsCertDetailsResponse(BaseModel):
+    present: bool
+    subject: Optional[str] = None
+    issuer: Optional[str] = None
+    valid_from: Optional[str] = None
+    valid_to: Optional[str] = None
+    days_remaining: Optional[int] = None
+    san_list: List[str] = Field(default_factory=list)
+    signature_algorithm: Optional[str] = None
+    serial_number: Optional[str] = None
+    serial_positive: bool = True
+    is_self_signed: bool = True
+    status: str  # VALID, EXPIRING_SOON, EXPIRED, NEGATIVE_SERIAL, MISSING, INVALID
+    warning: Optional[str] = None
+
+
+class LdapsRegenerateRequest(BaseModel):
+    common_name: Optional[str] = Field(None, example="dc1.example.com")
+    san_list: List[str] = Field(default_factory=list)
+    validity_days: int = Field(730, ge=30, le=3650, example=730)
+
+
+class LdapsUploadRequest(BaseModel):
+    cert_pem: str = Field(..., description="LDAPS Server Certificate in PEM format")
+    key_pem: str = Field(..., description="LDAPS Private Key in PEM format")
+    ca_pem: Optional[str] = Field(None, description="Optional CA Certificate in PEM format")
+

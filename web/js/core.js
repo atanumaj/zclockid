@@ -514,7 +514,7 @@
             else if (tabId === 'update') { loadUpdateInfo(); }
             else if (tabId === 'rbac') { fetchRbacMappings(); fetchSecuritySettings(); fetchActiveSessions(); }
             else if (tabId === 'apikeys') { fetchApiKeys(); }
-            else if (tabId === 'certs') { fetchActiveCert(); }
+            else if (tabId === 'certs') { fetchActiveCert(); fetchLdapsCert(); }
             else if (tabId === 'syslog') { switchLogsSubTab(currentLogsSubTab || 'live'); }
             else if (tabId === 'federation') { switchFedSubTab(currentFedSubTab || 'ldap'); fetchKeycloakSettings(); }
             else if (tabId === 'license') { fetchLicenseStatus(); }
@@ -1041,6 +1041,7 @@
             "exportRegistrationLogs",
             "exportSspprLogs",
             "fetchActiveCert",
+            "fetchLdapsCert",
             "fetchActiveSessions",
             "fetchApiKeys",
             "fetchAuditEvents",
@@ -1081,6 +1082,8 @@
             "handleGenerateCsr",
             "handleGenerateKeytab",
             "handleGenerateSelfSignedCert",
+            "handleRegenerateLdapsCert",
+            "handleUploadLdapsCert",
             "handleInitialSubmit",
             "handleLicenseFileSelect",
             "handleLogin",

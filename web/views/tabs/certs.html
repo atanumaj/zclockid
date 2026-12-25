@@ -164,3 +164,106 @@
                         </div>
                     </div>
                 </div>
+
+                <!-- LDAPS (Samba TLS) Certificate Card -->
+                <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-5">
+                    <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-800 pb-4">
+                        <div class="flex items-center gap-3">
+                            <div class="h-10 w-10 rounded-xl bg-violet-600/20 border border-violet-500/30 flex items-center justify-center text-violet-400 text-lg">
+                                <i class="fa-solid fa-lock"></i>
+                            </div>
+                            <div>
+                                <div class="flex items-center gap-2">
+                                    <h3 class="font-bold text-white text-base" id="ldaps-cert-subject">LDAPS (Samba TLS) Certificate</h3>
+                                    <span id="ldaps-cert-status-badge" class="px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-slate-800 text-slate-300 font-mono">CHECKING</span>
+                                </div>
+                                <p class="text-xs text-slate-400 font-mono" id="ldaps-cert-issuer">Issuer: -- (/var/lib/samba/private/tls/cert.pem)</p>
+                            </div>
+                        </div>
+                        <button data-action="fetchLdapsCert" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 border border-slate-700">
+                            <i class="fa-solid fa-arrows-rotate"></i> Refresh LDAPS
+                        </button>
+                    </div>
+
+                    <div id="ldaps-cert-warning" class="hidden p-3 rounded-xl bg-rose-950/60 border border-rose-700/60 text-rose-200 text-xs flex items-start gap-2.5">
+                        <i class="fa-solid fa-triangle-exclamation text-rose-400 mt-0.5"></i>
+                        <span id="ldaps-cert-warning-text"></span>
+                    </div>
+
+                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                        <div class="p-3 bg-slate-950/70 rounded-xl border border-slate-800 space-y-1">
+                            <span class="text-slate-400 block text-[10px] font-mono uppercase">Validity Period</span>
+                            <div class="font-bold text-slate-200" id="ldaps-cert-valid-from">--</div>
+                            <div class="text-slate-400 text-[11px]">Until: <span id="ldaps-cert-valid-to" class="text-slate-200 font-mono font-bold">--</span></div>
+                            <div class="text-[11px] text-violet-400 font-bold" id="ldaps-cert-days-remaining">-- days remaining</div>
+                        </div>
+                        <div class="p-3 bg-slate-950/70 rounded-xl border border-slate-800 space-y-1">
+                            <span class="text-slate-400 block text-[10px] font-mono uppercase">Cryptographic Details</span>
+                            <div>Algorithm: <span id="ldaps-cert-sig-alg" class="font-mono text-slate-200 font-bold">--</span></div>
+                            <div class="truncate text-slate-400 font-mono text-[11px]">Serial: <span id="ldaps-cert-serial" class="text-slate-300">--</span></div>
+                            <div class="text-[11px] font-mono" id="ldaps-cert-serial-check">--</div>
+                        </div>
+                        <div class="p-3 bg-slate-950/70 rounded-xl border border-slate-800 space-y-1">
+                            <span class="text-slate-400 block text-[10px] font-mono uppercase">Subject Alternative Names (SANs)</span>
+                            <div id="ldaps-cert-sans-container" class="flex flex-wrap gap-1 mt-1">
+                                <span class="text-slate-500 text-[11px]">No SANs found</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 pt-2">
+                        <!-- Regenerate LDAPS Cert -->
+                        <div class="p-4 bg-slate-950/60 border border-slate-800 rounded-xl">
+                            <div class="flex items-center gap-2 mb-2">
+                                <i class="fa-solid fa-rotate text-violet-400"></i>
+                                <h4 class="font-bold text-sm text-white">Regenerate Samba LDAPS Certificate</h4>
+                            </div>
+                            <p class="text-xs text-slate-400 mb-3">Issues a fresh positive-serial RSA 2048-bit certificate to <code class="text-slate-300">/var/lib/samba/private/tls/</code> and restarts <code class="text-slate-300">samba-ad-dc</code>.</p>
+                            <form data-on-submit="handleRegenerateLdapsCert" class="space-y-2.5">
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label class="block text-[11px] font-medium text-slate-300 mb-1">Common Name (Optional)</label>
+                                        <input type="text" id="ldaps-regen-cn" placeholder="Defaults to DC hostname" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                                    </div>
+                                    <div>
+                                        <label class="block text-[11px] font-medium text-slate-300 mb-1">Validity (Days)</label>
+                                        <input type="number" id="ldaps-regen-days" value="730" min="30" max="3650" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                                    </div>
+                                </div>
+                                <div>
+                                    <label class="block text-[11px] font-medium text-slate-300 mb-1">Additional SANs (comma-separated, optional)</label>
+                                    <input type="text" id="ldaps-regen-sans" placeholder="e.g. bdc.domain.local, 192.168.180.44" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                                </div>
+                                <button type="submit" id="ldaps-regen-btn" class="w-full py-2 bg-violet-600 hover:bg-violet-500 text-white font-semibold text-xs rounded-lg transition shadow-lg shadow-violet-600/30 flex items-center justify-center gap-1.5">
+                                    <i class="fa-solid fa-rotate"></i> Regenerate LDAPS Cert & Restart Samba
+                                </button>
+                            </form>
+                        </div>
+
+                        <!-- Upload Custom LDAPS Cert -->
+                        <div class="p-4 bg-slate-950/60 border border-slate-800 rounded-xl">
+                            <div class="flex items-center gap-2 mb-2">
+                                <i class="fa-solid fa-cloud-arrow-up text-indigo-400"></i>
+                                <h4 class="font-bold text-sm text-white">Upload Custom PEM / Key for LDAPS</h4>
+                            </div>
+                            <p class="text-xs text-slate-400 mb-3">Install a CA-signed PEM certificate and private key for port 636 LDAPS.</p>
+                            <form data-on-submit="handleUploadLdapsCert" class="space-y-2">
+                                <div>
+                                    <label class="block text-[11px] font-medium text-slate-300 mb-1">LDAPS Certificate PEM</label>
+                                    <textarea id="ldaps-upload-cert" rows="2" placeholder="-----BEGIN CERTIFICATE-----" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-[11px] font-mono text-slate-300 focus:outline-none"></textarea>
+                                </div>
+                                <div>
+                                    <label class="block text-[11px] font-medium text-slate-300 mb-1">LDAPS Private Key PEM</label>
+                                    <textarea id="ldaps-upload-key" rows="2" placeholder="-----BEGIN PRIVATE KEY-----" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-[11px] font-mono text-slate-300 focus:outline-none"></textarea>
+                                </div>
+                                <div>
+                                    <label class="block text-[11px] font-medium text-slate-300 mb-1">CA Certificate PEM (Optional)</label>
+                                    <textarea id="ldaps-upload-ca" rows="1" placeholder="-----BEGIN CERTIFICATE----- (Optional)" class="w-full bg-slate-800 border border-slate-700 rounded-lg px-2.5 py-1 text-[11px] font-mono text-slate-300 focus:outline-none"></textarea>
+                                </div>
+                                <button type="submit" id="ldaps-upload-btn" class="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-xs rounded-lg transition shadow-lg shadow-indigo-600/30 flex items-center justify-center gap-1.5">
+                                    <i class="fa-solid fa-shield-check"></i> Install LDAPS Cert & Restart Samba
+                                </button>
+                            </form>
+                        </div>
+                    </div>
+                </div>

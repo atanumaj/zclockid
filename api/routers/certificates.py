@@ -22,7 +22,10 @@ from api.schemas.cert_schema import (
     SelfSignedCertRequest,
     CertUploadRequest,
     CsrGenerateRequest,
-    ActiveCertDetailsResponse
+    ActiveCertDetailsResponse,
+    LdapsCertDetailsResponse,
+    LdapsRegenerateRequest,
+    LdapsUploadRequest,
 )
 
 router = APIRouter(prefix="/api/v1/certificates", tags=["SSL/TLS Certificate Management"], dependencies=[Depends(require_role("readonly"))])
@@ -32,6 +35,11 @@ PRIMARY_KEY_PATH = "/etc/zclockid/certs/appliance.key"
 ALT_CERT_PATH = "/zclockid/data/certs/appliance.crt"
 ALT_KEY_PATH = "/zclockid/data/certs/appliance.key"
 PENDING_CSR_KEY_PATH = "/etc/zclockid/certs/pending_csr.key"
+
+SAMBA_TLS_DIR = "/var/lib/samba/private/tls"
+SAMBA_TLS_CERT_PATH = "/var/lib/samba/private/tls/cert.pem"
+SAMBA_TLS_KEY_PATH = "/var/lib/samba/private/tls/key.pem"
+SAMBA_TLS_CA_PATH = "/var/lib/samba/private/tls/ca.pem"
 
 def get_cert_path() -> str:
     if os.path.exists(PRIMARY_CERT_PATH):
@@ -66,6 +74,147 @@ def reload_nginx_with_rollback(backup_cert: bytes, backup_key: bytes):
         )
     run_cmd(["systemctl", "reload", "nginx"])
 
+def _extract_cert_metadata(cert: x509.Certificate) -> dict:
+    """Extracts standardized X.509 metadata from a loaded certificate."""
+    now_utc = datetime.now(timezone.utc)
+    valid_from = cert.not_valid_before_utc
+    valid_to = cert.not_valid_after_utc
+    days_remaining = (valid_to - now_utc).days
+
+    san_list = []
+    try:
+        san_ext = cert.extensions.get_extension_for_oid(ExtensionOID.SUBJECT_ALTERNATIVE_NAME)
+        for name in san_ext.value:
+            if isinstance(name, x509.DNSName):
+                san_list.append(name.value)
+            elif isinstance(name, x509.IPAddress):
+                san_list.append(str(name.value))
+    except Exception:
+        pass
+
+    if days_remaining <= 0:
+        cert_status = "EXPIRED"
+    elif days_remaining <= 30:
+        cert_status = "EXPIRING_SOON"
+    else:
+        cert_status = "VALID"
+
+    sig_alg = cert.signature_hash_algorithm.name.upper() if cert.signature_hash_algorithm else "SHA256"
+
+    return {
+        "subject": cert.subject.rfc4514_string(),
+        "issuer": cert.issuer.rfc4514_string(),
+        "valid_from": valid_from.strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "valid_to": valid_to.strftime("%Y-%m-%d %H:%M:%S UTC"),
+        "days_remaining": days_remaining,
+        "san_list": san_list,
+        "signature_algorithm": sig_alg,
+        "serial_number": hex(cert.serial_number),
+        "serial_positive": cert.serial_number > 0,
+        "is_self_signed": (cert.issuer == cert.subject),
+        "status": cert_status,
+    }
+
+
+def _build_self_signed_pem(cn: str, san_list: List[str], validity_days: int, organization: str) -> tuple[bytes, bytes, int]:
+    """Generates a 2048-bit RSA self-signed X.509 cert and private key PEM pair."""
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    san_entries = [x509.DNSName(cn)]
+    for item in san_list:
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            san_entries.append(x509.IPAddress(ipaddress.ip_address(item)))
+        except ValueError:
+            san_entries.append(x509.DNSName(item))
+
+    unique_sans = []
+    seen = set()
+    for entry in san_entries:
+        val = str(entry.value)
+        if val not in seen:
+            seen.add(val)
+            unique_sans.append(entry)
+
+    subject = issuer = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, cn),
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, organization),
+        x509.NameAttribute(NameOID.ORGANIZATIONAL_UNIT_NAME, "ZclockID Appliance"),
+    ])
+
+    now_utc = datetime.now(timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(private_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now_utc - timedelta(minutes=5))
+        .not_valid_after(now_utc + timedelta(days=validity_days))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.SubjectAlternativeName(unique_sans), critical=False)
+        .sign(private_key, hashes.SHA256())
+    )
+
+    cert_pem = certificate.public_bytes(serialization.Encoding.PEM)
+    key_pem = private_key.private_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PrivateFormat.TraditionalOpenSSL,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    return cert_pem, key_pem, len(unique_sans)
+
+
+def _read_optional_bytes(path: str) -> Optional[bytes]:
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            return f.read()
+    return None
+
+
+def _write_samba_tls_files(cert_pem: bytes, key_pem: bytes, ca_pem: Optional[bytes]):
+    """Writes Samba LDAPS TLS files with Samba-expected permissions."""
+    os.makedirs(SAMBA_TLS_DIR, mode=0o700, exist_ok=True)
+    with open(SAMBA_TLS_CERT_PATH, "wb") as f:
+        f.write(cert_pem)
+    os.chmod(SAMBA_TLS_CERT_PATH, 0o644)
+
+    with open(SAMBA_TLS_KEY_PATH, "wb") as f:
+        f.write(key_pem)
+    os.chmod(SAMBA_TLS_KEY_PATH, 0o600)
+
+    if ca_pem is not None:
+        with open(SAMBA_TLS_CA_PATH, "wb") as f:
+            f.write(ca_pem)
+        os.chmod(SAMBA_TLS_CA_PATH, 0o644)
+
+
+def _restart_samba_with_rollback(backup_cert: Optional[bytes], backup_key: Optional[bytes], backup_ca: Optional[bytes]):
+    """Restarts samba-ad-dc and rolls back TLS files if restart fails."""
+    code, stdout, stderr = run_cmd(["systemctl", "restart", "samba-ad-dc"], timeout=30)
+    if code != 0:
+        for path, data, mode in [
+            (SAMBA_TLS_CERT_PATH, backup_cert, 0o644),
+            (SAMBA_TLS_KEY_PATH, backup_key, 0o600),
+            (SAMBA_TLS_CA_PATH, backup_ca, 0o644),
+        ]:
+            try:
+                if data is None and os.path.exists(path):
+                    os.remove(path)
+                elif data is not None:
+                    with open(path, "wb") as f:
+                        f.write(data)
+                    os.chmod(path, mode)
+            except Exception:
+                pass
+        raise HTTPException(
+            status_code=500,
+            detail=f"Failed to restart samba-ad-dc with new LDAPS certificate: {stderr or stdout}. Rolled back."
+        )
+
+
 @router.get("/active", response_model=ActiveCertDetailsResponse)
 def get_active_certificate():
     """Inspects the currently active SSL/TLS certificate powering the Web GUI and REST API."""
@@ -80,49 +229,141 @@ def get_active_certificate():
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to parse active X.509 certificate: {str(e)}")
 
-    now_utc = datetime.now(timezone.utc)
-    valid_from = cert.not_valid_before_utc
-    valid_to = cert.not_valid_after_utc
-    days_remaining = (valid_to - now_utc).days
+    meta = _extract_cert_metadata(cert)
+    meta.pop("serial_positive", None)
+    return ActiveCertDetailsResponse(**meta)
 
-    # Extract SANs
-    san_list = []
+
+@router.get("/ldaps", response_model=LdapsCertDetailsResponse)
+def get_ldaps_certificate():
+    """Inspects the Samba AD DC LDAPS certificate in /var/lib/samba/private/tls/cert.pem."""
+    if not os.path.exists(SAMBA_TLS_CERT_PATH):
+        return LdapsCertDetailsResponse(
+            present=False,
+            status="MISSING",
+            serial_positive=True,
+            warning=f"Samba LDAPS certificate not found at {SAMBA_TLS_CERT_PATH}.",
+        )
+
     try:
-        san_ext = cert.extensions.get_extension_for_oid(ExtensionOID.SUBJECT_ALTERNATIVE_NAME)
-        for name in san_ext.value:
-            if isinstance(name, x509.DNSName):
-                san_list.append(name.value)
-            elif isinstance(name, x509.IPAddress):
-                san_list.append(str(name.value))
+        with open(SAMBA_TLS_CERT_PATH, "rb") as f:
+            cert = x509.load_pem_x509_certificate(f.read())
+    except Exception as e:
+        return LdapsCertDetailsResponse(
+            present=True,
+            status="INVALID",
+            serial_positive=False,
+            warning=f"Failed to parse Samba LDAPS certificate: {e}",
+        )
+
+    meta = _extract_cert_metadata(cert)
+    warning = None
+    if not meta["serial_positive"]:
+        meta["status"] = "NEGATIVE_SERIAL"
+        warning = (
+            "Certificate has a negative or zero serial number. Modern TLS clients (such as Go 1.23+) "
+            "reject LDAPS connections with this certificate. Click Regenerate to issue a compliant certificate."
+        )
+    elif meta["status"] == "EXPIRED":
+        warning = "Samba LDAPS certificate has expired. Regenerate or upload a new certificate."
+    elif meta["status"] == "EXPIRING_SOON":
+        warning = f"Samba LDAPS certificate expires in {meta['days_remaining']} days."
+
+    return LdapsCertDetailsResponse(present=True, warning=warning, **meta)
+
+
+@router.post("/ldaps/regenerate")
+def regenerate_ldaps_certificate(req: LdapsRegenerateRequest = LdapsRegenerateRequest()):
+    """Generates a new positive-serial Samba LDAPS certificate and restarts samba-ad-dc."""
+    cn = (req.common_name or "").strip() or os.uname().nodename or "zclockid-dc"
+    cert_pem, key_pem, san_count = _build_self_signed_pem(
+        cn=cn,
+        san_list=req.san_list,
+        validity_days=req.validity_days,
+        organization="ZclockID Samba LDAPS",
+    )
+
+    backup_cert = _read_optional_bytes(SAMBA_TLS_CERT_PATH)
+    backup_key = _read_optional_bytes(SAMBA_TLS_KEY_PATH)
+    backup_ca = _read_optional_bytes(SAMBA_TLS_CA_PATH)
+
+    _write_samba_tls_files(cert_pem, key_pem, cert_pem)
+    _restart_samba_with_rollback(backup_cert, backup_key, backup_ca)
+
+    log_audit("LDAPS_CERT_REGENERATED", "admin", cn, "SUCCESS", {
+        "validity_days": req.validity_days,
+        "san_count": san_count,
+    })
+    return {
+        "status": "success",
+        "message": f"New LDAPS certificate generated for {cn} and samba-ad-dc restarted.",
+        "valid_days": req.validity_days,
+        "san_count": san_count,
+    }
+
+
+@router.post("/ldaps/upload")
+def upload_ldaps_certificate(req: LdapsUploadRequest):
+    """Validates and installs a custom PEM certificate/key for Samba LDAPS and restarts samba-ad-dc."""
+    try:
+        cert_bytes = req.cert_pem.strip().encode("utf-8") + b"\n"
+        cert = x509.load_pem_x509_certificate(cert_bytes)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid Certificate PEM: {e}")
+
+    if cert.serial_number <= 0:
+        raise HTTPException(
+            status_code=400,
+            detail="Certificate has a negative or zero serial number, which modern TLS clients reject."
+        )
+
+    try:
+        key_bytes = req.key_pem.strip().encode("utf-8") + b"\n"
+        private_key = serialization.load_pem_private_key(key_bytes, password=None)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid Private Key PEM: {e}")
+
+    cert_pub_der = cert.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    key_pub_der = private_key.public_key().public_bytes(
+        serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    if cert_pub_der != key_pub_der:
+        raise HTTPException(
+            status_code=400,
+            detail="Public key mismatch: The provided private key does not match the certificate."
+        )
+
+    ca_bytes = None
+    if req.ca_pem and req.ca_pem.strip():
+        try:
+            ca_bytes = req.ca_pem.strip().encode("utf-8") + b"\n"
+            x509.load_pem_x509_certificate(ca_bytes)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Invalid CA Certificate PEM: {e}")
+
+    backup_cert = _read_optional_bytes(SAMBA_TLS_CERT_PATH)
+    backup_key = _read_optional_bytes(SAMBA_TLS_KEY_PATH)
+    backup_ca = _read_optional_bytes(SAMBA_TLS_CA_PATH)
+
+    _write_samba_tls_files(cert_bytes, key_bytes, ca_bytes)
+    _restart_samba_with_rollback(backup_cert, backup_key, backup_ca)
+
+    cn = "LDAPS"
+    try:
+        cn_attr = cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+        if cn_attr:
+            cn = cn_attr[0].value
     except Exception:
         pass
 
-    # Status classification
-    if days_remaining <= 0:
-        cert_status = "EXPIRED"
-    elif days_remaining <= 30:
-        cert_status = "EXPIRING_SOON"
-    else:
-        cert_status = "VALID"
-
-    is_self_signed = (cert.issuer == cert.subject)
-
-    sig_alg = "SHA256"
-    if cert.signature_hash_algorithm:
-        sig_alg = cert.signature_hash_algorithm.name.upper()
-
-    return ActiveCertDetailsResponse(
-        subject=cert.subject.rfc4514_string(),
-        issuer=cert.issuer.rfc4514_string(),
-        valid_from=valid_from.strftime("%Y-%m-%d %H:%M:%S UTC"),
-        valid_to=valid_to.strftime("%Y-%m-%d %H:%M:%S UTC"),
-        days_remaining=days_remaining,
-        san_list=san_list,
-        signature_algorithm=sig_alg,
-        serial_number=hex(cert.serial_number),
-        is_self_signed=is_self_signed,
-        status=cert_status
-    )
+    log_audit("LDAPS_CERT_UPLOADED", "admin", str(cn), "SUCCESS", {"subject": cert.subject.rfc4514_string()})
+    return {
+        "status": "success",
+        "message": f"Custom LDAPS certificate for '{cn}' installed and samba-ad-dc restarted.",
+        "subject": cert.subject.rfc4514_string(),
+    }
 
 @router.get("/download/active")
 def download_active_certificate():

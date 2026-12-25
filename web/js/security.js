@@ -1198,6 +1198,139 @@
             }
         }
 
+        async function fetchLdapsCert() {
+            try {
+                const res = await fetch(`${API_BASE}/certificates/ldaps`, { headers: getAuthHeaders() });
+                if (!res.ok) throw new Error('Failed to inspect LDAPS certificate');
+                const cert = await res.json();
+
+                document.getElementById('ldaps-cert-subject').innerText = cert.subject || 'LDAPS (Samba TLS) Certificate';
+                document.getElementById('ldaps-cert-issuer').innerText = cert.issuer ? `Issuer: ${cert.issuer}` : 'Path: /var/lib/samba/private/tls/cert.pem';
+                document.getElementById('ldaps-cert-valid-from').innerText = cert.valid_from ? `Valid from: ${cert.valid_from}` : '--';
+                document.getElementById('ldaps-cert-valid-to').innerText = cert.valid_to || '--';
+                document.getElementById('ldaps-cert-days-remaining').innerText = cert.days_remaining !== null && cert.days_remaining !== undefined
+                    ? `${cert.days_remaining} days remaining`
+                    : '--';
+                document.getElementById('ldaps-cert-sig-alg').innerText = cert.signature_algorithm || '--';
+                document.getElementById('ldaps-cert-serial').innerText = cert.serial_number || '--';
+
+                const serialCheck = document.getElementById('ldaps-cert-serial-check');
+                if (!cert.present) {
+                    serialCheck.className = 'text-[11px] font-mono text-amber-400';
+                    serialCheck.innerText = 'Certificate file missing';
+                } else if (cert.serial_positive === false) {
+                    serialCheck.className = 'text-[11px] font-mono font-bold text-rose-400';
+                    serialCheck.innerText = 'WARNING: Negative/zero serial (rejected by Go/strict TLS)';
+                } else {
+                    serialCheck.className = 'text-[11px] font-mono text-emerald-400';
+                    serialCheck.innerText = 'Serial positive (RFC 5280 compliant)';
+                }
+
+                const warnBox = document.getElementById('ldaps-cert-warning');
+                const warnText = document.getElementById('ldaps-cert-warning-text');
+                if (cert.warning) {
+                    warnText.innerText = cert.warning;
+                    warnBox.classList.remove('hidden');
+                } else {
+                    warnText.innerText = '';
+                    warnBox.classList.add('hidden');
+                }
+
+                const badge = document.getElementById('ldaps-cert-status-badge');
+                if (cert.status === 'VALID') {
+                    badge.className = 'px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-emerald-950 border border-emerald-800 text-emerald-400 font-mono';
+                    badge.innerText = 'VALID';
+                } else if (cert.status === 'EXPIRING_SOON' || cert.status === 'MISSING') {
+                    badge.className = 'px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-amber-950 border border-amber-800 text-amber-400 font-mono';
+                    badge.innerText = cert.status === 'MISSING' ? 'MISSING' : 'EXPIRING SOON';
+                } else {
+                    badge.className = 'px-2.5 py-0.5 text-[11px] font-bold rounded-full bg-rose-950 border border-rose-800 text-rose-400 font-mono';
+                    badge.innerText = cert.status === 'NEGATIVE_SERIAL' ? 'NEGATIVE SERIAL' : cert.status;
+                }
+
+                const sansBox = document.getElementById('ldaps-cert-sans-container');
+                if (cert.san_list && cert.san_list.length > 0) {
+                    sansBox.innerHTML = cert.san_list.map(s => `
+                        <span class="px-2 py-0.5 text-[10px] rounded bg-slate-800 border border-slate-700 text-violet-300 font-mono">${escapeHtml(s)}</span>
+                    `).join('');
+                } else {
+                    sansBox.innerHTML = '<span class="text-slate-500 text-[11px]">No SANs found</span>';
+                }
+            } catch (err) {
+                console.error('LDAPS cert inspection error:', err);
+            }
+        }
+
+        async function handleRegenerateLdapsCert(e) {
+            e.preventDefault();
+            if (!confirm('Regenerating the Samba LDAPS certificate will restart samba-ad-dc. Proceed?')) return;
+
+            const btn = document.getElementById('ldaps-regen-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-circle-notch animate-spin"></i> Regenerating & Restarting Samba...';
+
+            const sans = document.getElementById('ldaps-regen-sans').value.split(',').map(s => s.trim()).filter(Boolean);
+            const payload = {
+                common_name: document.getElementById('ldaps-regen-cn').value.trim() || null,
+                san_list: sans,
+                validity_days: parseInt(document.getElementById('ldaps-regen-days').value) || 730
+            };
+
+            try {
+                const res = await fetch(`${API_BASE}/certificates/ldaps/regenerate`, {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'Failed to regenerate LDAPS certificate');
+                alert(data.message || 'LDAPS certificate regenerated successfully.');
+                fetchLdapsCert();
+            } catch (err) {
+                alert(`Error: ${err.message}`);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fa-solid fa-rotate"></i> Regenerate LDAPS Cert & Restart Samba';
+            }
+        }
+
+        async function handleUploadLdapsCert(e) {
+            e.preventDefault();
+            const certPem = document.getElementById('ldaps-upload-cert').value.trim();
+            const keyPem = document.getElementById('ldaps-upload-key').value.trim();
+            const caPem = document.getElementById('ldaps-upload-ca').value.trim();
+
+            if (!certPem || !keyPem) {
+                alert('Both LDAPS Certificate PEM and Private Key PEM are required.');
+                return;
+            }
+            if (!confirm('Installing a custom LDAPS certificate will restart samba-ad-dc. Proceed?')) return;
+
+            const btn = document.getElementById('ldaps-upload-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fa-solid fa-circle-notch animate-spin"></i> Installing & Restarting Samba...';
+
+            try {
+                const res = await fetch(`${API_BASE}/certificates/ldaps/upload`, {
+                    method: 'POST',
+                    headers: getAuthHeaders(),
+                    body: JSON.stringify({ cert_pem: certPem, key_pem: keyPem, ca_pem: caPem || null })
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.detail || 'Failed to upload LDAPS certificate');
+                alert(data.message || 'Custom LDAPS certificate installed successfully.');
+                document.getElementById('ldaps-upload-cert').value = '';
+                document.getElementById('ldaps-upload-key').value = '';
+                document.getElementById('ldaps-upload-ca').value = '';
+                fetchLdapsCert();
+            } catch (err) {
+                alert(`Error: ${err.message}`);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<i class="fa-solid fa-shield-check"></i> Install LDAPS Cert & Restart Samba';
+            }
+        }
+
         async function handleGenerateCsr(e) {
             e.preventDefault();
             const btn = document.getElementById('csr-gen-btn');
