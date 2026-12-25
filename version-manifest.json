@@ -1,12 +1,12 @@
 {
-  "version": "1.6.5",
-  "name": "ZclockID Enterprise v1.6.5",
+  "version": "1.6.6",
+  "name": "ZclockID Enterprise v1.6.6",
   "channel": "stable",
-  "release_type": "patch",
-  "published_at": "2026-12-09T18:10:00Z",
-  "summary": "Release v1.6.5: Fixed sidebar Security & Management collapse toggle (U1) and made Request License modal & toast clickable from all console tabs (U2).",
-  "notes": "### What's Changed in v1.6.5:\n* **Sidebar Collapse & Delegated Action Parameter Audit (U1):** Guarded `toggleSecurityNavGroup()` (and `openFirewallRuleModal`, `renderFirewallRules`, `fetchRegistrations`) against receiving the clicked DOM element as an optional parameter from `invokeAllowlistedAction()`.\n* **Global Request License Modal & Toast Positioning (U2):** Moved `#lic-request-modal` into `web/views/modals.html` (plus `document.body` fallback in `requestLicense()`) so it opens from any console tab, and added `#zclock-toast-container` positioning/`pointer-events: auto` in `web/css/app.css`.",
-  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.6.5_all.deb",
-  "package_name": "zclockid_1.6.5_all.deb",
+  "release_type": "minor",
+  "published_at": "2026-12-25T07:50:00Z",
+  "summary": "Release v1.6.6: Added Samba LDAPS (port 636) certificate inspection, positive-serial regeneration, and custom PEM/Key upload in the Certificates tab.",
+  "notes": "### What's Changed in v1.6.6:\n* **Samba LDAPS Certificate Inspector:** Added `GET /api/v1/certificates/ldaps` and an LDAPS (Samba TLS) card in the Certificates tab showing subject, issuer, expiry, SANs, serial number, and warning banners when a certificate has a negative/zero serial number (rejected by Go 1.23+ and strict TLS clients).\n* **LDAPS Certificate Regeneration & Upload:** Added `POST /api/v1/certificates/ldaps/regenerate` and `POST /api/v1/certificates/ldaps/upload` with key-pair validation, positive-serial enforcement, and automatic `samba-ad-dc` restart with rollback on failure.",
+  "download_url": "https://raw.githubusercontent.com/atanumaj/zclockid/gh-pages/apt-repo/pool/main/zclockid_1.6.6_all.deb",
+  "package_name": "zclockid_1.6.6_all.deb",
   "min_version_required": "1.0.0"
 }
